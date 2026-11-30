@@ -2,7 +2,7 @@
 /** Category editing keeps unapproved choices separate from deployed IDs and checkpoints. */
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { archiveConfig, loadConfig, removeFile, saveConfig } from './config.js';
+import { archiveConfig, emptyConfig, loadConfig, removeFile, saveConfig } from './config.js';
 import { armErrors } from './clients/azure.js';
 import { appNeeded, appWanted, permissionsFor, secretWanted } from './catalog.js';
 import { describePrices } from './prices.js';
@@ -10,7 +10,9 @@ import { plan, preflight, confirmPlan } from './steps/plan.js';
 import { flowsWanted } from './steps/flows.js';
 import { isResumeLater } from './steps/identity.js';
 import { checkStaged } from './staging.js';
-import { isPax } from './target.js';
+import { askTarget, isPax, settledRoute } from './target.js';
+import { confirmPaxPlan, paxPlan, paxPreflight } from './steps/pax/plan.js';
+import { planAnswers, replaceConfig, rewindable } from './rewind.js';
 import { describeSources } from './uploads.js';
 
 /** @typedef {import('./install.js').Ctx} Ctx */
@@ -99,25 +101,12 @@ export function restoreSetupDraft(ctx) {
     return true;
   }
   if (config.tenantId && config.tenantId !== ctx.user.tenantId) throw new Error('The saved setup draft belongs to a different tenant. Sign in to that tenant to resume it.');
+  const settled = settledRoute(ctx.config);
+  if (settled && config.target !== settled) return false;
   if (config.setup?.baseRevision !== recordRevision(ctx.file)) return false;
   replaceConfig(ctx.config, config);
   ctx.runFirstLoad = config.setup?.runFirstLoad;
   return true;
-}
-
-/** @param {InstallConfig} target @param {InstallConfig} source */
-function replaceConfig(target, source) {
-  for (const key of Object.keys(target)) Reflect.deleteProperty(target, key);
-  Object.assign(target, structuredClone(source));
-}
-
-/**
- * The first-load choice applies to one deployment, so it stays out of the install record.
- * @param {NonNullable<InstallConfig['setup']>} setup
- */
-function oneOff(setup) {
-  delete setup.runFirstLoad;
-  return setup;
 }
 
 /**
@@ -152,11 +141,16 @@ function changedCategories(before, after) {
 }
 
 /**
- * A persistent overview is the navigation root, including after planning/validation errors.
- * Each category uses the same planner as terminal setup, without replaying unrelated answers.
+ * The deployment record (not a half-filled draft) decides whether the route is locked.
+ * Only an approved plan crosses from this navigation loop into deployment.
  * @param {Ctx} ctx
+ * @returns {Promise<false | {target:'fabric', pre:import('./steps/plan.js').Preflight} | {target:'pax', pre:import('./steps/pax/plan.js').PaxPreflight}>}
  */
 export async function reviewSetup(ctx) {
+  const settled = settledRoute(ctx.config) ?? null;
+  const canChangeRoute = !settled && !ctx.targetChosen;
+  const baseRevision = recordRevision(ctx.file);
+  const initialAnswers = planAnswers(ctx);
   if (!restoreSetupDraft(ctx)) {
     ctx.ui.heading('Setup draft conflict');
     const choice = await ctx.ui.select('The install record changed after this draft was saved. Keep the newer deployed IDs and archive the older draft?', [
@@ -171,12 +165,94 @@ export async function reviewSetup(ctx) {
       ctx.ui.warn(`Couldn't archive the older draft (${/** @type {Error} */ (err).message}). It will be replaced by a draft of the latest install record.`);
     }
   }
-  const baseRevision = recordRevision(ctx.file);
+  const checkRevision = () => {
+    if (recordRevision(ctx.file) !== baseRevision) throw new Error('The install record changed while you edited this draft. Reopen setup to keep the latest deployed IDs and resolve the draft conflict.');
+  };
+  const realUi = ctx.ui;
+  const realSave = ctx.save;
+  const checkpoint = () => {
+    ctx.config.setup = {
+      completed: ctx.config.setup?.completed ?? [], runFirstLoad: ctx.runFirstLoad, baseRevision,
+      uploads: (ctx.pendingUploads ?? []).map(({ token, name }) => ({ token, name })),
+    };
+    saveConfig(draftFile(ctx.file), ctx.config);
+  };
+  const draftUi = new Proxy(realUi, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver);
+      if (typeof value !== 'function' || !['input', 'select', 'confirm', 'checkbox', 'sources', 'secret', 'form'].includes(String(name))) return value;
+      return (...args) => { checkpoint(); return value.apply(target, args); };
+    },
+  });
+  for (;;) {
+    const previous = ctx.config.target;
+    if (canChangeRoute && existsSync(draftFile(ctx.file))) {
+      realUi.note('Choose the same route to continue your draft. Choosing the other route archives the draft and starts with its defaults.');
+    }
+    const target = await askTarget(ctx, settled);
+    checkRevision();
+    if (!settled && target !== previous) {
+      if (existsSync(draftFile(ctx.file))) archiveConfig(draftFile(ctx.file));
+      replaceConfig(ctx.config, { ...emptyConfig(), target, tenantId: ctx.user.tenantId });
+      Object.assign(ctx, initialAnswers);
+      ctx.setupSection = undefined;
+      ctx.setupRetry = false;
+    }
+    ctx.ui = draftUi;
+    ctx.save = checkpoint;
+    realUi.routeBack(canChangeRoute);
+    try {
+      let approval;
+      if (isPax(ctx.config)) {
+        try {
+          const checked = await paxPreflight(ctx);
+          const go = await rewindable(ctx, async () => {
+            await paxPlan(ctx, checked);
+            return confirmPaxPlan(ctx, checked);
+          });
+          if (go) approval = { target: /** @type {const} */ ('pax'), pre: checked };
+        } catch (err) {
+          if (!canChangeRoute || isResumeLater(err) || ['BackToRoute', 'ExitPromptError'].includes(/** @type {Error} */ (err)?.name)) throw err;
+          ctx.ui.warn(/** @type {Error} */ (err).message);
+          if (await ctx.ui.confirm('Return to the deployment route to review setup?', true)) continue;
+          throw err;
+        }
+      } else {
+        const pre = await reviewFabricSettings(ctx);
+        if (pre) approval = { target: /** @type {const} */ ('fabric'), pre };
+      }
+      if (!approval) { checkpoint(); return false; }
+      checkRevision();
+      // Marked first so a draft a synced folder keeps locked is cleaned up next run.
+      ctx.config.setup = { completed: ctx.config.setup?.completed ?? [], approved: true };
+      saveConfig(draftFile(ctx.file), ctx.config);
+      realSave();
+      if (!removeFile(draftFile(ctx.file))) realUi.note('The approved setup draft is locked by another program; it will be cleaned up next time.');
+      return approval;
+    } catch (err) {
+      checkpoint();
+      if (/** @type {Error} */ (err)?.name !== 'BackToRoute') throw err;
+      ctx.setupSection = undefined;
+      ctx.setupRetry = false;
+    } finally {
+      realUi.routeBack(false);
+      ctx.save = realSave;
+      ctx.ui = realUi;
+    }
+  }
+}
+
+/**
+ * Each category uses the same planner as terminal setup, without replaying unrelated answers.
+ * @param {Ctx} ctx
+ * @returns {Promise<false | import('./steps/plan.js').Preflight>}
+ */
+async function reviewFabricSettings(ctx) {
   const baseline = structuredClone(ctx.config);
   const deployed = !!ctx.config.fabric.lakehouseId;
   ctx.config.setup ??= { completed: deployed ? setupCategories(ctx.config).map((cat) => cat.id) : [] };
   // One-off answers: a restored draft carries them for this session; the install record never does.
-  oneOff(ctx.config.setup);
+  delete ctx.config.setup.runFirstLoad;
   ctx.runFirstLoad ??= ctx.config.firstRun?.status !== 'Completed';
   baseline.setup = { ...(baseline.setup ?? { completed: [] }), runFirstLoad: ctx.runFirstLoad };
   if (ctx.config.app.existing && !ctx.config.keyVault.secretSetAt && !ctx.pendingSecret) {
@@ -200,100 +276,70 @@ export async function reviewSetup(ctx) {
   }
   let selected = ctx.setupSection;
   let retry = ctx.setupRetry;
-  const realSave = ctx.save;
-  const realUi = ctx.ui;
-  let approved = false;
-  const checkpoint = () => {
-    ctx.config.setup = {
-      completed: ctx.config.setup?.completed ?? [], runFirstLoad: ctx.runFirstLoad, baseRevision,
-      uploads: (ctx.pendingUploads ?? []).map(({ token, name }) => ({ token, name })),
-    };
-    saveConfig(draftFile(ctx.file), ctx.config);
+  const checkCapacity = (/** @type {import('./steps/plan.js').Preflight} */ pre) => {
+    if (!pre.capacities.some((cap) => cap.id === ctx.config.fabric.capacityId)) {
+      throw new Error('Review Fabric placement: the selected capacity is no longer active or accessible.');
+    }
+    return pre;
   };
-  ctx.save = checkpoint;
-  ctx.ui = new Proxy(realUi, {
-    get(target, name, receiver) {
-      const value = Reflect.get(target, name, receiver);
-      if (typeof value !== 'function' || !['input', 'select', 'confirm', 'checkbox', 'sources', 'secret', 'form'].includes(String(name))) return value;
-      return (...args) => { checkpoint(); return value.apply(target, args); };
-    },
-  });
-  try {
-    for (;;) {
-      checkpoint();
-      ctx.ui.heading('Setup settings');
-      const categories = setupCategories(ctx.config);
-      const choice = selected ?? (retry ? 'deploy' : await ctx.ui.settings(categories, { notice, changes: changedCategories(baseline, ctx.config) }));
-      selected = undefined;
-      retry = false;
-      notice = '';
-      if (choice === 'close') {
-        ctx.ui.note('Setup choices are saved as a draft. Open setup again to continue; deployed resources have not been removed.');
-        return false;
-      }
-      if (choice !== 'deploy' && !categories.some((cat) => cat.id === choice)) {
-        notice = 'That category is not available for this deployment target.';
+  for (;;) {
+    ctx.save();
+    ctx.ui.heading('Setup settings');
+    const categories = setupCategories(ctx.config);
+    const choice = selected ?? (retry ? 'deploy' : await ctx.ui.settings(categories, { notice, changes: changedCategories(baseline, ctx.config) }));
+    selected = undefined;
+    retry = false;
+    notice = '';
+    if (choice === 'close') {
+      ctx.ui.note('Setup choices are saved as a draft. Open setup again to continue; deployed resources have not been removed.');
+      return false;
+    }
+    if (choice !== 'deploy' && !categories.some((cat) => cat.id === choice)) {
+      notice = 'That category is not available for this deployment target.';
+      continue;
+    }
+    const before = structuredClone(ctx.config);
+    const answers = planAnswers(ctx);
+    try {
+      // Refresh before every edit and retry, never use the rewind API cache for live availability.
+      const pre = await preflight(ctx);
+      if (choice !== 'deploy') {
+        ctx.advanced = true;
+        ctx.ui.beginSection();
+        await rewindable(ctx, () => plan(ctx, pre, choice));
+        const completed = new Set(ctx.config.setup?.completed);
+        completed.add(choice);
+        // Data sources decide which connections and flows are asked for.
+        if (choice === 'data' && JSON.stringify(before.dataSources) !== JSON.stringify(ctx.config.dataSources)) {
+          for (const dependent of ['sources', 'governance']) completed.delete(dependent);
+        }
+        if (choice === 'powerbi' && before.semanticModel.enabled !== ctx.config.semanticModel.enabled) {
+          for (const dependent of ['access', 'sources']) completed.delete(dependent);
+        }
+        // e.g. an API source that needs the app, or a model that needs its connection.
+        if (choice !== 'identity' && identityNeeds(before) !== identityNeeds(ctx.config)) completed.delete('identity');
+        ctx.config.setup = { completed: [...completed] };
         continue;
       }
-      const before = structuredClone(ctx.config);
-      const answers = { pendingSecret: ctx.pendingSecret, pendingUploads: ctx.pendingUploads, runFirstLoad: ctx.runFirstLoad };
-      let planned = false;
-      try {
-        // Refresh before every edit and retry, never use the rewind API cache for live availability.
-        const pre = await preflight(ctx);
-        if (choice !== 'deploy') {
-          ctx.advanced = true;
-          ctx.ui.beginSection();
-          await plan(ctx, pre, choice);
-          planned = true;
-          const completed = new Set(ctx.config.setup?.completed);
-          completed.add(choice);
-          // Data sources decide which connections and flows are asked for.
-          if (choice === 'data' && JSON.stringify(before.dataSources) !== JSON.stringify(ctx.config.dataSources)) {
-            for (const dependent of ['sources', 'governance']) completed.delete(dependent);
-          }
-          if (choice === 'powerbi' && before.semanticModel.enabled !== ctx.config.semanticModel.enabled) {
-            for (const dependent of ['access', 'sources']) completed.delete(dependent);
-          }
-          // e.g. an API source that needs the app, or a model that needs its connection.
-          if (choice !== 'identity' && identityNeeds(before) !== identityNeeds(ctx.config)) completed.delete('identity');
-          ctx.config.setup = { completed: [...completed] };
-          checkpoint();
-          continue;
-        }
-        const missing = categories.filter((cat) => !cat.complete);
-        if (missing.length) throw new Error(`Review these categories first: ${missing.map((cat) => cat.title).join(', ')}.`);
-        if (!pre.capacities.some((cap) => cap.id === ctx.config.fabric.capacityId)) {
-          throw new Error('Review Fabric placement: the selected capacity is no longer active or accessible.');
-        }
-        checkpoint();
-        const go = await confirmPlan(ctx, pre);
-        if (!go) continue;
-        if (recordRevision(ctx.file) !== baseRevision) throw new Error('The install record changed while you edited this draft. Save and close, then reopen setup to keep the latest deployed IDs and resolve the draft conflict.');
-        // Marked first so a draft a synced folder keeps locked is cleaned up next run, not treated as a conflict.
-        saveConfig(draftFile(ctx.file), { ...ctx.config, setup: { ...ctx.config.setup, completed: ctx.config.setup?.completed ?? [], approved: true } });
-        ctx.config.setup = oneOff({ ...ctx.config.setup, completed: ctx.config.setup?.completed ?? [] });
-        realSave();
-        approved = true;
-        if (!removeFile(draftFile(ctx.file))) ctx.ui.note('The approved setup draft is locked by another program; it will be cleaned up next time.');
-        return true;
-      } catch (err) {
-        if (/** @type {Error} */ (err)?.name === 'ExitPromptError' || isResumeLater(err)) throw err;
-        const cancelled = /** @type {Error} */ (err)?.name === 'SettingsCancelled';
-        if (cancelled || planned) {
-          replaceConfig(ctx.config, before);
-          Object.assign(ctx, answers);
-        }
-        notice = cancelled ? 'Changes cancelled. Your previous choices are unchanged.' : String(/** @type {Error} */ (err)?.message ?? err);
-        ctx.ui.warn(notice);
-        checkpoint();
-      } finally {
-        ctx.ui.endSection();
+      const missing = categories.filter((cat) => !cat.complete);
+      if (missing.length) throw new Error(`Review these categories first: ${missing.map((cat) => cat.title).join(', ')}.`);
+      checkCapacity(pre);
+      ctx.ui.beginSection();
+      const go = await confirmPlan(ctx, pre);
+      if (!go) continue;
+      // Recheck after approval before recording it: the plan may have been open for a while.
+      return checkCapacity(await preflight(ctx));
+    } catch (err) {
+      if (/** @type {Error} */ (err)?.name === 'ExitPromptError' || isResumeLater(err)) throw err;
+      const cancelled = /** @type {Error} */ (err)?.name === 'SettingsCancelled';
+      if (cancelled) {
+        replaceConfig(ctx.config, before);
+        Object.assign(ctx, answers);
       }
+      notice = cancelled ? 'Changes cancelled. Your previous choices are unchanged.' : String(/** @type {Error} */ (err)?.message ?? err);
+      ctx.ui.warn(notice);
+    } finally {
+      ctx.ui.endSection();
     }
-  } finally {
-    if (!approved) checkpoint();
-    ctx.save = realSave;
-    ctx.ui = realUi;
   }
 }

@@ -713,7 +713,7 @@ function apply(e) {
       const stage = target(run);
       const decide = e.kind === 'confirm' && stage.items.some((it) => it.t === 'review');
       const item = { t: 'prompt', id: e.id, kind: e.kind, message: e.message, choices: e.choices ?? [], default: e.default, error: '', decide, back: !!e.back, keep: !!e.keep, cards: e.cards ?? [], lockModes: !!e.lockModes, staged: [],
-        fields: e.fields ?? [], categories: e.categories ?? [], notice: e.notice, changes: e.changes ?? [], settingsBack: !!e.settingsBack };
+        fields: e.fields ?? [], categories: e.categories ?? [], notice: e.notice, changes: e.changes ?? [], settingsBack: !!e.settingsBack, routeBack: !!e.routeBack };
       run.prompts.set(e.id, item);
       app.openPrompt = item;
       add(run, item);
@@ -1184,7 +1184,13 @@ async function goBack(item) {
   showError(item, r.body?.error ?? 'Couldn\'t go back.');
 }
 
-function backButton(item) {
+function backButtons(item) {
+  const previous = item.back || item.routeBack ? h('button', { type: 'button', class: 'btn quiet', onclick: () => goBack(item) },
+    icon('back'), item.routeBack ? 'Back to deployment route' : 'Back') : null;
+  return [previous, settingsButton(item)];
+}
+
+function settingsButton(item) {
   if (item.settingsBack) return h('button', { type: 'button', class: 'btn quiet', onclick: async () => {
     if (item.busy) return;
     setBusy(item, true);
@@ -1194,7 +1200,7 @@ function backButton(item) {
       showError(item, response.body?.error ?? 'Could not return to settings.');
     }
   } }, icon('back'), 'Back to settings');
-  return item.back ? h('button', { type: 'button', class: 'btn quiet', onclick: () => goBack(item) }, icon('back'), 'Back') : null;
+  return null;
 }
 
 /** Where a new question puts the cursor: the filter, the chosen option, the first option or box, else the default button, never Back. */
@@ -1298,7 +1304,7 @@ function renderPrompt(item) {
   }
 
   const form = h('form', { class: 'ask', 'aria-labelledby': titleId, novalidate: true },
-    h('h2', { id: titleId }, item.message), body, errorEl(item), h('div', { class: 'actions' }, backButton(item), buttons, stopButton()));
+    h('h2', { id: titleId }, item.message), body, errorEl(item), h('div', { class: 'actions' }, backButtons(item), buttons, stopButton()));
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     submit();
@@ -1400,9 +1406,9 @@ function groupCards(cards, card) {
 
 function renderDecide(item) {
   return h('div', { class: 'decide', role: 'group', 'aria-label': item.message },
-    h('p', null, h('strong', null, 'Nothing has been created yet. '), 'Go ahead to create what\'s listed above, or stop here and keep your answers for next time.'),
+    h('p', null, 'Go ahead to apply this plan. Going back changes your setup answers, not resources from an earlier deployment.'),
     h('div', { class: 'actions' },
-      backButton(item),
+      backButtons(item),
       h('button', { type: 'button', class: 'btn primary', onclick: () => answer(item, true) }, 'Go ahead'),
       h('button', { type: 'button', class: 'btn', onclick: () => answer(item, false) }, 'Not now'),
       h('button', { type: 'button', class: 'btn quiet', onclick: () => savePlan(app.run) }, icon('download'), 'Save this plan')),

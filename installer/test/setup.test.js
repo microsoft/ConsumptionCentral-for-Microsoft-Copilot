@@ -1,7 +1,7 @@
 // @ts-check
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +14,7 @@ import { parseForm } from '../src/ui.js';
 import { createWebUi } from '../src/web-ui.js';
 import { HttpError } from '../src/http.js';
 import { fakeArm, fakeAzureGraph, fakeCtx, fakeFabric, fakePowerBi } from './fakes.js';
+import { fakePaxHost } from './pax-fakes.js';
 
 /** @param {import('node:test').TestContext} t */
 function fixture(t) {
@@ -160,7 +161,7 @@ test('a validation failure keeps the overview open and refreshes availability fo
     if (e.kind === 'confirm' && e.message === 'Go ahead?') return true;
     throw new Error(`Unrelated question: ${e.message}`);
   });
-  assert.equal(await reviewSetup(ctx), true);
+  assert.ok(await reviewSetup(ctx));
   assert.equal(visits, 1);
   assert.ok(checks >= 2);
 });
@@ -176,6 +177,138 @@ test('fresh setup refuses deployment until required categories have been reviewe
     return 'close';
   });
   assert.equal(await reviewSetup(ctx), false);
+});
+
+test('browser Back: edit, rewind and cancel a Fabric category, then switch from review to PAX and back', async (t) => {
+  const { ctx, ui, config, draft } = fixture(t);
+  const pc = fakePaxHost();
+  ctx.paxHost = pc.host;
+  t.after(() => rmSync(pc.base, { recursive: true, force: true }));
+  delete config.fabric.lakehouseId;
+  config.app = {};
+  ctx.save();
+  const record = readFileSync(ctx.file, 'utf8');
+  const route = 'Where should Consumption Central run?';
+  const overview = 'Review and fix setup';
+  const advanced = 'Change the advanced settings?';
+  const firstLoad = 'Run the first load as soon as setup finishes?';
+  const steps = [
+    [route, 0], [overview, 'schedule'],
+    ['Schedule', { frequency: 'weekly', weekday: 'Friday', time: '05:00' }],
+    [firstLoad, 'back'], ['Schedule', 'settings'], [overview, 'deploy'],
+    ['Go ahead?', 'settings'], [overview, 'route'], [route, 1],
+    [advanced, false], ['SharePoint folder address', 'back'], [advanced, 'route'],
+    [route, 0], [overview, 'close'],
+  ];
+  ui.subscribe((e) => {
+    if (e.type !== 'prompt' || e.replayed) return;
+    setImmediate(() => {
+      const step = steps.shift();
+      assert.equal(e.message, step?.[0]);
+      const action = step?.[1];
+      if (e.kind === 'form' && action === 'settings') assert.equal(e.fields.find((/** @type {any} */ f) => f.id === 'time').default, '05:00');
+      if (action === 'settings') {
+        assert.ok(e.settingsBack);
+        assert.equal(ui.cancelSection(), true);
+      } else if (action === 'back' || action === 'route') {
+        assert.ok(action === 'back' ? e.back : e.routeBack);
+        assert.equal(ui.back(), true);
+      } else assert.equal(ui.answer(e.id, action).ok, true);
+    });
+  });
+  assert.equal(await reviewSetup(ctx), false);
+  assert.deepEqual(steps, []);
+  assert.equal(readFileSync(ctx.file, 'utf8'), record);
+  assert.equal(loadConfig(draft).config.target, 'fabric');
+  assert.equal(config.pax, undefined);
+  assert.equal(config.schedule.time, '02:00');
+  const archives = readdirSync(join(ctx.file, '..')).filter((f) => /^record\.json\.draft\.\d/.test(f));
+  assert.deepEqual(archives.map((f) => loadConfig(join(ctx.file, '..', f)).config.target).sort(), ['fabric', 'pax']);
+  assert.deepEqual(pc.refreshes, []);
+});
+
+test('a resumed PAX draft with a planned SharePoint folder still offers the route picker; a deployed record does not', async (t) => {
+  const { ctx, config, ui, draft } = fixture(t);
+  const pc = fakePaxHost();
+  ctx.paxHost = pc.host;
+  t.after(() => rmSync(pc.base, { recursive: true, force: true }));
+  delete config.fabric.lakehouseId;
+  config.app = {};
+  ctx.save();
+  const record = readFileSync(ctx.file);
+  const sharePoint = { folderUrl: 'https://contoso.sharepoint.com/sites/test/Docs', siteUrl: 'https://contoso.sharepoint.com/sites/test', sitePath: 'test', library: 'Docs', folderPath: '/' };
+  saveConfig(draft, { ...config, target: 'pax', sharePoint, setup: { completed: [], baseRevision: createHash('sha256').update(record).digest('hex') } });
+  respond(ui, (e) => {
+    if (e.kind === 'settings') return 'close';
+    assert.match(e.message, /Where should Consumption Central run/);
+    assert.equal(e.default, 1, 'PAX is the restored default');
+    return 0;
+  });
+  assert.equal(await reviewSetup(ctx), false);
+  assert.equal(config.sharePoint, undefined);
+  assert.deepEqual(readFileSync(ctx.file), record);
+  config.fabric.lakehouseId = 'installed';
+  ctx.save();
+  const locked = createWebUi();
+  ctx.ui = locked;
+  respond(locked, (e) => {
+    if (e.kind === 'select' && e.message.startsWith('The install record changed')) return 0;
+    assert.equal(e.kind, 'settings');
+    assert.equal(e.routeBack, undefined);
+    assert.equal(locked.back(), false);
+    return 'close';
+  });
+  assert.equal(await reviewSetup(ctx), false);
+  assert.equal(config.fabric.lakehouseId, 'installed');
+});
+
+test('PAX review rewinds before approval; its plan and both optional sources are saved only when approved', async (t) => {
+  const { ctx, config, ui, draft } = fixture(t);
+  const pc = fakePaxHost();
+  ctx.paxHost = pc.host;
+  t.after(() => rmSync(pc.base, { recursive: true, force: true }));
+  delete config.fabric.lakehouseId;
+  config.app = {};
+  ctx.save();
+  const record = readFileSync(ctx.file);
+  let visits = 0;
+  const unsubscribe = ui.subscribe((e) => {
+    if (e.type !== 'prompt' || e.replayed) return;
+    setImmediate(() => {
+      let value = e.default ?? '';
+      if (e.message.startsWith('Where should Consumption Central run')) value = 1;
+      else if (e.message === 'SharePoint folder address') value = 'https://contoso.sharepoint.com/sites/test/Shared%20Documents/CC';
+      else if (e.message === 'Change the advanced settings?') value = true;
+      else if (e.message === 'Graph Copilot credit aggregates (beta)' || e.message === 'Copilot Studio credits') {
+        value = e.choices.findIndex((/** @type {{name: string}} */ c) => c.name.includes('New API'));
+        assert.ok(value >= 0);
+      } else if (e.kind === 'form') value = Object.fromEntries(e.fields.map((/** @type {any} */ f) => [f.id, f.default]));
+      else if (e.message === 'Go ahead?') {
+        assert.deepEqual(readFileSync(ctx.file), record);
+        assert.equal(loadConfig(draft).config.target, 'pax');
+        if (++visits === 1) {
+          assert.ok(e.back);
+          assert.equal(ui.back(), true);
+          return;
+        }
+        value = true;
+      }
+      assert.equal(ui.answer(e.id, value).ok, true, e.message);
+    });
+  });
+  const approval = await reviewSetup(ctx);
+  unsubscribe();
+  assert.ok(approval && approval.target === 'pax');
+  assert.equal(visits, 2);
+  const saved = loadConfig(ctx.file).config;
+  assert.equal(saved.dataSources.costManagement, 'api');
+  assert.equal(saved.dataSources.studioCredits, 'reports');
+  assert.equal(existsSync(draft), false);
+  const livePrompt = ui.confirm('Continue with a deployment step?', false);
+  assert.equal(ui.history().at(-1)?.routeBack, undefined);
+  assert.equal(ui.back(), false);
+  ui.answer(ui.history().at(-1)?.id, false);
+  await livePrompt;
 });
 
 test('newer deployment IDs are never overwritten by an older draft; conflict resolution archives it', async (t) => {
@@ -267,7 +400,7 @@ test('a locked draft after approval does not block the next deployment with a fa
     if (e.kind === 'confirm' && e.message === 'Go ahead?') return true;
     throw new Error(`Unexpected question: ${e.message}`);
   });
-  assert.equal(await reviewSetup(ctx), true);
+  assert.ok(await reviewSetup(ctx));
   assert.equal(existsSync(draft), true, 'the locked draft stays behind');
   assert.equal(loadConfig(draft).config.setup?.approved, true);
   lockDraft.mock.restore();
@@ -280,7 +413,7 @@ test('a locked draft after approval does not block the next deployment with a fa
     if (e.kind === 'confirm' && e.message === 'Go ahead?') return true;
     throw new Error(`Unexpected question: ${e.message}`);
   });
-  assert.equal(await reviewSetup(ctx), true, 'no "install record changed" loop and no conflict prompt');
+  assert.ok(await reviewSetup(ctx), 'no "install record changed" loop and no conflict prompt');
   assert.equal(existsSync(draft), false);
 });
 
@@ -306,7 +439,7 @@ test('an approved deployment keeps its first-load choice out of the install reco
     if (e.kind === 'confirm' && e.message === 'Go ahead?') return true;
     throw new Error(`Unexpected question: ${e.message}`);
   });
-  assert.equal(await reviewSetup(f.ctx), true);
+  assert.ok(await reviewSetup(f.ctx));
   assert.equal(f.ctx.runFirstLoad, false, 'this deployment still skips the first load');
   const saved = loadConfig(f.ctx.file).config.setup;
   assert.ok(saved);

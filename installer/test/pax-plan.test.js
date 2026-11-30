@@ -348,7 +348,7 @@ test('pax plan: the prices are asked only behind Advanced settings, and only cha
   assert.ok(asked.includes('Prices'), asked.join('\n'));
   assert.ok(asked.indexOf(PARTITION_Q) < asked.indexOf('Prices'), 'after the Viva Insights query');
   assert.ok(asked.indexOf('Prices') < asked.indexOf(APP_REG_Q), 'before the app registration');
-  assert.match(plain(advanced.ui.text()), /Choose Yes to change who can view, the new workspace's name, your prices and when the refresh runs/);
+  assert.match(plain(advanced.ui.text()), /Choose Yes to change the optional Graph credit aggregates and Studio usage reports, who can view, the new workspace's name, your prices and when the refresh runs/);
   assert.deepEqual(advanced.config.prices, { creditRate: 0.012 });
   const from = advanced.ui.out.length;
   assert.equal(await confirmPaxPlan(advanced.ctx, pre), true);

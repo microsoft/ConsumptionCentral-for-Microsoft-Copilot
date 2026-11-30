@@ -32,17 +32,20 @@ const BOTH_ROUTES = new Set(['viva-partition', 'viva-query']);
  * The route the command line settles: --target, else the install record's route, else the route
  * that the route-specific flags given belong to. Throws when flags from both routes are given, or
  * flags that don't belong to the route.
- * @param {{ target?: Target, fabricFlags: string[], paxFlags: string[] }} args
+ * @param {{ target?: Target, fabricFlags: string[], paxFlags: string[], dataSources?: Partial<import('./uploads.js').DataSourceModes> }} args
  * @param {Target | undefined} settled  The install record's route, when it has started on one.
  * @returns {Target | undefined}
  */
 export function routeFromFlags(args, settled) {
   const list = (/** @type {string[]} */ flags) => (flags.length > 1 ? `${flags.slice(0, -1).join(', ')} and ${flags[flags.length - 1]} are` : `${flags[0]} is`);
-  const { fabricFlags, paxFlags } = args;
+  const { paxFlags } = args;
+  const route = args.target ?? settled;
+  const data = Object.keys(args.dataSources ?? {});
+  const paxData = (route === 'pax' || paxFlags.length > 0) && data.length > 0 && data.every((id) => id === 'costManagement' || id === 'studioCredits');
+  const fabricFlags = paxData ? args.fabricFlags.filter((f) => f !== '--data') : args.fabricFlags;
   if (fabricFlags.length && paxFlags.length) {
     throw new Error(`${list(fabricFlags)} for the ${ROUTE_NAMES.fabric} route and ${list(paxFlags)} for the ${ROUTE_NAMES.pax} route, so they can't go together.`);
   }
-  const route = args.target ?? settled;
   const why = args.target ? `--target ${args.target}` : 'this install record';
   const so = (/** @type {string[]} */ flags) => (flags.length > 1 ? "so they don't" : "so it doesn't");
   if (route === 'pax' && fabricFlags.length) throw new Error(`${list(fabricFlags)} for the ${ROUTE_NAMES.fabric} route, ${so(fabricFlags)} go with ${why}.`);
@@ -156,6 +159,8 @@ ${ROUTE_NAMES.fabric} route options. Without --target or an install record, they
                        no data until the reload finishes
 
 ${ROUTE_NAMES.pax} route options. Without --target or an install record, they choose this route:
+  --target pax --data costManagement=api,studioCredits=reports
+                       Opt in to the Graph beta collector and Studio usage reports preview.
   --environment-id <id>
                        With install or deploy-app: the Power Platform environment for a new app.
                        Default: your developer environment
@@ -285,7 +290,7 @@ export function parseCli(argv, env = process.env) {
     ...(values.folder !== undefined ? ['--folder'] : []),
     ...(values['accept-drop'] ? ['--accept-drop'] : []),
   ];
-  routeFromFlags({ target: /** @type {Target | undefined} */ (target), fabricFlags, paxFlags }, undefined);
+  routeFromFlags({ target: /** @type {Target | undefined} */ (target), fabricFlags, paxFlags, dataSources }, undefined);
   if (values.ui && (target !== undefined || paxFlags.length)) throw new Error('With --ui, choose where it runs on the page.');
   if (values.ui && (positionals.length || values['dry-run'])) throw new Error('--ui opens a home page where you choose what to do. Leave out the command.');
   if (values.ui && values.yes) throw new Error('Choose one of --ui and --yes.');
@@ -429,7 +434,11 @@ export async function main(argv) {
     const loaded = loadConfig(args.configFile);
     let config = loaded.config;
     const existed = loaded.existed;
-    let target = routeFromFlags(args, settledRoute(config));
+    const settled = settledRoute(config);
+    if (settled && args.target && args.target !== settled && !['prereqs', 'preview'].includes(args.command)) {
+      throw new Error(`This install record is for the ${ROUTE_NAMES[settled]} route. Use a separate --config file to set up the other route.`);
+    }
+    let target = routeFromFlags(args, settled);
     if (target) config.target = target;
     const sources = loadSources(args.sourceDir);
     applyDataFlags(config, args);

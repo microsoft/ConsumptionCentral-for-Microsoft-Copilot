@@ -92,6 +92,7 @@ export function createWebUi(opts = {}) {
   // twice, but it stays here: events only carry its mask.
   let recording = false;
   let editingSection = false;
+  let canReturnToRoute = false;
   let mark = 0;
   /** @type {Recorded[]} */
   let answers = [];
@@ -149,7 +150,8 @@ export function createWebUi(opts = {}) {
     }
     return new Promise((resolve, reject) => {
       pending.set(id, { kind, message: text, parse, resolve, reject });
-      emit({ type: 'prompt', id, kind, message: text, ...shown, ...(recording && answers.length ? { back: true } : {}), ...(editingSection ? { settingsBack: true } : {}) });
+      emit({ type: 'prompt', id, kind, message: text, ...shown, ...(recording && answers.length ? { back: true } : {}),
+        ...(editingSection ? { settingsBack: true } : canReturnToRoute && !answers.length ? { routeBack: true } : {}) });
     });
   }
 
@@ -166,6 +168,8 @@ export function createWebUi(opts = {}) {
   return {
     yes: false,
     web: true,
+    /** @param {boolean} enabled */
+    routeBack(enabled) { canReturnToRoute = enabled; },
     beginSection() { editingSection = true; },
     endSection() { editingSection = false; },
     cancelSection() {
@@ -200,6 +204,9 @@ export function createWebUi(opts = {}) {
         if (parsed.error !== undefined) return { error: parsed.error };
         const values = parsed.value;
         return { value: values, display: fields.map((f) => `${f.label}: ${values[f.id]}`).join(', ') };
+      }, {
+        toRaw: (v) => v,
+        prefill: (v) => ({ fields: fields.map(({ validate, ...field }) => ({ ...field, default: v?.[field.id] ?? field.default })) }),
       });
     },
     /** @param {string} [s] */
@@ -455,7 +462,16 @@ export function createWebUi(opts = {}) {
      * page is told to drop them too.
      */
     back() {
-      if (!recording || !answers.length || !pending.size) return false;
+      if (!pending.size) return false;
+      if (!recording || !answers.length) {
+        if (!canReturnToRoute || editingSection) return false;
+        for (const [id, p] of pending) {
+          pending.delete(id);
+          emit({ type: 'answered', id, display: 'Back to deployment route' });
+          p.reject(Object.assign(new Error('Back to deployment route'), { name: 'BackToRoute' }));
+        }
+        return true;
+      }
       replay = answers.slice(0, -1);
       recall = answers[answers.length - 1];
       answers = [];

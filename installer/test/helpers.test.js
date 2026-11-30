@@ -404,6 +404,9 @@ test('messages name the exe when it started the installer', () => {
   assert.match(help(), /Usage: (consumption-central-installer|ConsumptionCentralInstaller\.exe) \[command\] \[options\]/);
 });
 
+const nextVersion = `${Number(VERSION.split('.')[0]) + 1}.0.0`;
+const nextCommand = `irm ${scriptUrl(nextVersion)} | iex`;
+
 test('messages name the PowerShell command when install.ps1 started the installer', () => {
   const pwsh = { [LAUNCHER_ENV]: 'pwsh' };
   assert.equal(launcher({}), 'node');
@@ -424,10 +427,9 @@ test('messages name the PowerShell command when install.ps1 started the installe
   assert.equal(SCRIPT_URL, scriptUrl(VERSION), "this release's own script");
   assert.equal(SCRIPT_COMMAND, `irm ${SCRIPT_URL} | iex`);
 
-  const update = { version: '0.2.0', url: 'https://example.test/r' };
-  const next = 'irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex';
+  const update = { version: nextVersion, url: 'https://example.test/r' };
   const hint = updateHint(update, pwsh);
-  assert.equal(hint, `Close the installer and run "${next}" in PowerShell, then choose Repair or change.`);
+  assert.equal(hint, `Close the installer and run "${nextCommand}" in PowerShell, then choose Repair or change.`);
   assert.ok(!hint.includes(SCRIPT_URL), "this release's script would start this version again");
   assert.equal(updateHint(update, {}), 'Download it from https://example.test/r, then choose Repair or change.');
   assert.equal(updateHint(update, { [EXE_ENV]: '1' }), 'Download it from https://example.test/r, then choose Repair or change.');
@@ -438,9 +440,8 @@ test('messages keep -UseInstalledNode when install.ps1 ran the installer with th
   assert.equal(INSTALLED_NODE_ENV, 'CONSUMPTION_CENTRAL_USE_INSTALLED_NODE');
   assert.equal(bundled(installed), true, "the installer is still the zip's");
   assert.ok(reopenHint(installed).includes(`"$env:CONSUMPTION_CENTRAL_USE_INSTALLED_NODE = '1'; ${SCRIPT_COMMAND}" again`));
-  const update = { version: '0.2.0', url: 'https://example.test/r' };
-  const next = 'irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex';
-  assert.equal(updateHint(update, installed), `Close the installer and run "$env:CONSUMPTION_CENTRAL_USE_INSTALLED_NODE = '1'; ${next}" in PowerShell, then choose Repair or change.`);
+  const update = { version: nextVersion, url: 'https://example.test/r' };
+  assert.equal(updateHint(update, installed), `Close the installer and run "$env:CONSUMPTION_CENTRAL_USE_INSTALLED_NODE = '1'; ${nextCommand}" in PowerShell, then choose Repair or change.`);
   assert.ok(!updateHint(update, installed).includes(SCRIPT_URL));
   assert.doesNotMatch(reopenHint({ [LAUNCHER_ENV]: 'pwsh' }), /INSTALLED_NODE/);
   assert.doesNotMatch(reopenHint({ [LAUNCHER_ENV]: 'cloudshell', [INSTALLED_NODE_ENV]: '1' }), /INSTALLED_NODE/);
@@ -463,10 +464,10 @@ test('in Azure Cloud Shell: noticed from its environment, with commands for its 
   assert.equal(commandLine('status', cs), '~/.consumption-central/consumption-central status');
   assert.equal(installerWindow(cs), 'Cloud Shell');
   assert.match(reopenHint(cs), /~\/\.consumption-central\/consumption-central in Cloud Shell/);
-  const hint = updateHint({ version: '0.2.0', url: 'https://example.test/r' }, cs);
+  const hint = updateHint({ version: nextVersion, url: 'https://example.test/r' }, cs);
   assert.equal(
     hint,
-    'Run "irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex" in Cloud Shell\'s PowerShell, then install to repair or change.',
+    `Run "${nextCommand}" in Cloud Shell's PowerShell, then install to repair or change.`,
   );
   assert.ok(!hint.includes(SCRIPT_URL), "this release's script would start this version again");
 });
