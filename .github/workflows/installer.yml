@@ -27,6 +27,8 @@ on:
       # What the payload carries and the tests read: the manifest, the Fabric notebooks and
       # template, the Viva Direct template with the query the PAX route swaps in, and the app.
       - 'installer-assets.json'
+      - '1. Local CSV/pull_copilot_cost_management.py'
+      - '1. Local CSV/pull_azure_ai.py'
       - '2. Fabric/notebooks/**'
       - '2. Fabric/Consumption Central - Fabric.pbit'
       - '3. Viva Direct/Consumption Central - Viva Direct.pbit'
@@ -40,6 +42,8 @@ on:
     paths:
       - 'installer/**'
       - 'installer-assets.json'
+      - '1. Local CSV/pull_copilot_cost_management.py'
+      - '1. Local CSV/pull_azure_ai.py'
       - '2. Fabric/notebooks/**'
       - '2. Fabric/Consumption Central - Fabric.pbit'
       - '3. Viva Direct/Consumption Central - Viva Direct.pbit'
@@ -174,6 +178,28 @@ jobs:
           if ($LASTEXITCODE) { throw "preview --target pax failed with exit code $LASTEXITCODE." }
           foreach ($f in 'refresh.json', 'scripts\refresh.ps1', 'scripts\Run-PAX-AIBV.ps1') {
             if (-not (Test-Path -LiteralPath (Join-Path $pax $f))) { throw "preview --target pax wrote no $f." }
+          }
+          # Exercise the choices in the packaged installer, not the source checkout.
+          foreach ($route in 'fabric', 'pax') {
+            $default = if ($route -eq 'fabric') { $preview } else { $pax }
+            if ((Get-Content -Raw (Join-Path $default 'graph-permissions.txt')) -match 'CopilotCostManagement.Read.All' -or
+                (Test-Path (Join-Path $default 'flows\consumption-central-studio-credit-reports-preview-flow.json'))) { throw "$route enabled a credit API by default." }
+            $out = Join-Path $env:RUNNER_TEMP "credit-$route"
+            & $exe preview --target $route --data 'costManagement=api,studioCredits=reports' --config (Join-Path $env:RUNNER_TEMP "credit-$route.json") --out $out
+            if ($LASTEXITCODE) { throw "$route credit API preview failed." }
+            $flow = Get-Content -Raw (Join-Path $out 'flows\consumption-central-studio-credit-reports-preview-flow.json') | ConvertFrom-Json
+            if ($flow.actions.Submit_Feature.inputs.parameters.ReportName -ne 'FeatureDetailsPerResource' -or
+                $flow.actions.Submit_Billing.inputs.parameters.ReportName -ne 'BillingDetailsPerEnvironment') { throw "$route is missing the paired Studio reports." }
+            if ((Get-Content -Raw (Join-Path $out 'graph-permissions.txt')) -notmatch 'CopilotCostManagement.Read.All') { throw "$route is missing the opt-in Graph permission." }
+            if ($route -eq 'fabric') {
+              if (-not (Test-Path (Join-Path $out 'notebooks\Ingest_Copilot_Cost_Management.ipynb'))) { throw 'Missing Graph ingestion notebook.' }
+            } else {
+              $refresh = Get-Content -Raw (Join-Path $out 'refresh.json') | ConvertFrom-Json
+              if (!$refresh.costManagement -or !$refresh.studioReports) { throw 'Missing opted-in PAX refresh settings.' }
+              foreach ($f in 'pull_copilot_cost_management.py', 'pull_azure_ai.py') {
+                if (-not (Test-Path (Join-Path $out "scripts\$f"))) { throw "Missing PAX collector dependency: $f." }
+              }
+            }
           }
 
       # Unpacks into its own LOCALAPPDATA, so it doesn't reuse what the exe unpacked above.

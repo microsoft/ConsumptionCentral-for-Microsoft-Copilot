@@ -253,7 +253,7 @@ export async function paxPlan(ctx, pre, section) {
       ui.info(
         `The org file, ${PRODUCT.pax.files.users}: your users and their departments, from Entra ID. PAX (the Portable Audit eXporter) reads them on this PC each day, and each run replaces the file whole. The report reads the rest through its own connectors.`,
       );
-      if (!section) await askAdvanced(ctx, 'who can view, the new workspace\'s name, your prices and when the refresh runs');
+      if (!section) await askAdvanced(ctx, 'the optional Graph credit aggregates and Studio usage reports, who can view, the new workspace\'s name, your prices and when the refresh runs');
     } else {
       ui.info(`Copilot interactions, from the Purview audit log, and users, from Entra ID. PAX (the Portable Audit eXporter) reads them on this PC each day.`);
       if (!section) await askAdvanced(ctx, 'the Agent 365 file, who can view, the new workspace\'s name, your prices, the first load\'s history and when the refresh runs');

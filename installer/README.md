@@ -27,11 +27,18 @@ update, uninstall and exe. The No Fabric route, its PAX refresh and the app step
 
 ## Editing setup and recovering from failures
 
-The browser installer opens **Review and fix setup**, with a summary card for each category.
+On the Fabric route, the browser installer opens **Review and fix setup**, with a summary card for each category.
 Choose **Edit settings** on just the category you need: data sources, Fabric placement, Power BI,
 viewer access, identity and secrets, data source connections, the Power Automate flow, or schedule
-and first load. **Back to settings** cancels the open category without changing its saved
-choices; **Save and close** keeps your draft for next time.
+and first load. **Back** revisits the previous question in the category. **Back to settings**
+returns from any category question (cancelling the edit) or from the final plan. **Save and close**
+keeps your draft for next time.
+
+On a new setup, choose **Back to deployment route** on that overview, or on the first No Fabric
+question, to return to **Where should Consumption Central run?** Choosing the same route keeps
+your draft; choosing the other archives it and starts that route with its defaults. On No Fabric,
+**Back** also works between questions and from the final plan. Back only changes unapproved
+answers; it does not undo deployment. A record already tied to one route stays on that route.
 
 After a failed deployment, use **Edit all settings**, the suggested category, or
 **Retry saved configuration** straight from the error screen. You don't need to go back to the
@@ -48,7 +55,8 @@ archive the older draft, or stop without changing either file. **Start fresh** a
 record and its draft; it doesn't delete anything in your tenant.
 
 Terminal setup and `--yes` ask the questions in order, or take the defaults. Mentions of
-**Advanced settings** below are for the terminal; in the browser, open the matching category.
+**Advanced settings** below apply to the terminal and the No Fabric browser wizard; in the
+Fabric browser wizard, open the matching category.
 
 ## Before you start
 
@@ -856,8 +864,9 @@ is on, so only a new install needs `--target fabric` or `--target pax`.
 | Sign in with the Azure CLI, or with a code | `--use-az`, or `--device-code` |
 
 Source IDs for `--data`, on the Fabric route: `coworkCredits`, `coworkTasks`, `studioCredits`,
-`github`, `azureAi`, `orgData`, `commercialTerms`. Modes: `api`, `csv` or `skip` (`coworkTasks`
-takes `csv` or `skip`; `azureAi` and `commercialTerms` take `api` or `skip`). Without
+`github`, `azureAi`, `orgData`, `commercialTerms`, `costManagement`. Modes: `api`, `csv` or `skip` (`coworkTasks`
+takes `csv` or `skip`; `azureAi`, `commercialTerms` and `costManagement` take `api` or `skip`;
+`studioCredits` also takes `reports`). On No Fabric, `--data` supports `costManagement` and `studioCredits`. Without
 `--flow-environment`, the installer asks which environment to use. Add `--help` for every option.
 
 On the Fabric route, `uninstall` asks before it deletes the workspace. If the installer didn't
@@ -903,7 +912,7 @@ it. The installer's update check lists the releases and takes the newest publish
 one is:
 
 ```powershell
-irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex
+irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
 ```
 
 All installer releases:
@@ -911,6 +920,8 @@ All installer releases:
 
 To release, bump the version in `package.json` and in the commands in this README and
 [Install](../docs/INSTALL.md) (a test checks they match), merge, then push the tag. The
-[installer workflow](../.github/workflows/installer.yml) builds the exe and drafts the release with
-it. Publish the draft by hand with **Set as the latest release** unticked; the workflow warns if an
+[installer workflow](../.github/workflows/installer.yml) checks the tag against the version, tests
+both routes and drafts a release containing the exe, zip, both SHA-256 files and `install.ps1`.
+Until that draft is published, the new version-pinned download URLs are not public. Publish the
+draft by hand with **Set as the latest release** unticked; the workflow warns if an
 installer release became Latest anyway.

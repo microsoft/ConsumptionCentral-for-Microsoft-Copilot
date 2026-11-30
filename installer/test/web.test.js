@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
-import { memoApi, rewindable } from '../src/install.js';
+import { memoApi, rewindable } from '../src/rewind.js';
 import { PRODUCT_NAME } from '../src/product.js';
 import { mirror, reopenOnEnter, startServer } from '../src/server.js';
 import { createWebUi, plainText, SECRET_MASK, toSegments } from '../src/web-ui.js';

@@ -88,7 +88,7 @@ test('settings page renders every category as a direct action and shows edits an
   const context = page();
   runInContext("app.attempts = [{ at: 0, state: 'failed', error: 'SQL region locked' }];", context);
   const root = runInContext(`renderPrompt({
-    id: 1, kind: 'settings', message: 'Review and fix setup', error: '',
+    id: 1, kind: 'settings', message: 'Review and fix setup', routeBack: true, error: '',
     categories: [{ id: 'placement', title: 'Azure placement', summary: 'SQL: UK South', complete: true },
       { id: 'schedule', title: 'Schedule', summary: 'Daily at 02:00', complete: false }],
     notice: 'SQL capacity is locked', changes: ['SQL: UK South -> Sweden Central']
@@ -96,9 +96,13 @@ test('settings page renders every category as a direct action and shows edits an
   assert.match(root.text, /Azure placement.*Schedule/);
   assert.match(root.text, /SQL: UK South -> Sweden Central/);
   assert.match(root.text, /Previous attempts in this session.*SQL region locked/);
+  const route = all(root).find((el) => el.tag === 'button' && el.text === 'Back to deployment route');
+  assert.ok(route);
+  runInContext('goBack = () => submitted.push("route")', context);
+  route.events.click();
   const edit = all(root).find((el) => el.tag === 'button' && el.text.startsWith('Azure placement'));
   edit?.events.click();
-  assert.equal(context.submitted[0], 'placement');
+  assert.deepEqual([...context.submitted], ['route', 'placement']);
 });
 
 test('grouped form submits all related fields together and explains locked fields', () => {

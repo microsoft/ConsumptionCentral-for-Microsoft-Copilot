@@ -44,11 +44,11 @@ your IT team.
 1. Start the installer. Paste this into PowerShell (see [From PowerShell](#from-powershell)):
 
    ```powershell
-   irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex
+   irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
    ```
 
-   Or [download the exe](https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/ConsumptionCentralInstaller.exe)
-   and open it. Both get version 0.1.0. The installer tells you when there's a newer one, and the
+   Or [download the exe](https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/ConsumptionCentralInstaller.exe)
+   and open it. Both get version 0.2.0. The installer tells you when there's a newer one, and the
    [installer releases](https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases?q=consumption-central-installer-v)
    list them all. To check the exe, see [Check the download](#check-the-download).
 2. It opens in your browser, after a moment to unpack the first time. Keep its window open and the
@@ -143,10 +143,15 @@ advance. See [The report](../installer/README.md#the-report).
 <details>
 <summary><strong>Going back, the install record, existing workspaces and item names</strong></summary>
 
-**Want to change an answer?** Choose **Back**, on any question or on the plan. It opens the
-previous question with your answer filled in, and the questions after it are asked again. If you
-go back to the client secret, leave the box empty to keep the one you pasted. If you go back
-further, you'll be asked for it again.
+**Want to change an answer in the browser?** On Fabric, **Back** revisits the previous question in
+a category; **Back to settings** returns from any category question or the plan to **Review and fix
+setup**. From there, **Back to deployment route** reopens **Where should Consumption Central run?**
+so you can choose **No Fabric: SharePoint + PAX**. No Fabric also has **Back** between questions
+and on the plan, and **Back to deployment route** on its first question. Switching routes archives
+the old draft and starts with defaults; neither new credit API is enabled by default.
+
+Back is for setup choices, not undoing live changes. Once a record is tied to a route, repair
+keeps that route. To set up the other separately, use a different install record (`--config`).
 
 It keeps your answers in `Documents\Consumption Central`, in an install record named
 `consumption-central-setup.json`. Keep that folder. To run the pipeline, check status, update, or
@@ -303,7 +308,7 @@ Paste this into PowerShell (Windows PowerShell 5.1 or PowerShell 7). It runs the
 as the exe, with the same browser steps:
 
 ```powershell
-irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex
+irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
 ```
 
 It downloads `ConsumptionCentralInstaller.zip` from that release (Node.js, the installer, the
@@ -353,7 +358,7 @@ If your organisation has installed an approved Node.js (22.13 or later on 22.x, 
 the PowerShell launcher can run the installer with it instead of the `node.exe` in the zip:
 
 ```powershell
-$env:CONSUMPTION_CENTRAL_USE_INSTALLED_NODE = '1'; irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex
+$env:CONSUMPTION_CENTRAL_USE_INSTALLED_NODE = '1'; irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
 ```
 
 Or, from the [download-and-run](#from-powershell) files,
@@ -382,7 +387,7 @@ Fabric route only, because the No Fabric route's daily task runs on a Windows PC
 **PowerShell** in Cloud Shell and paste the same command:
 
 ```powershell
-irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex
+irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
 ```
 
 In Cloud Shell, `install.ps1` doesn't download the Windows zip. It fetches the release's source
@@ -393,9 +398,9 @@ against the list nodejs.org publishes. It all goes in `~/.consumption-central`. 
 takes a minute or two.
 
 - **Options.** To pass options or a command, run
-  `& ([scriptblock]::Create((irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1))) --use-az status`.
+  `& ([scriptblock]::Create((irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1))) --use-az status`.
   In Bash, run
-  `pwsh -c "irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1 | iex"`.
+  `pwsh -c "irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex"`.
 - **Later commands.** It leaves `~/.consumption-central/consumption-central` behind, which works
   from Bash or PowerShell, for example `~/.consumption-central/consumption-central status`. To
   update, run a newer release's command.
@@ -424,7 +429,7 @@ takes a minute or two.
   installer, run the same command again: it reuses what's in the install record, skips finished
   steps and doesn't create a second app. `--no-wait` saves waiting for the first load.
 - **Remove it** with
-  `& ([scriptblock]::Create((irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.1.0/install.ps1))) -Uninstall`,
+  `& ([scriptblock]::Create((irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1))) -Uninstall`,
   or by deleting `~/.consumption-central`. Your install record stays.
 
 `install.ps1` spots Cloud Shell from the environment variables it sets. To force it either way,

@@ -76,6 +76,9 @@ export function settledRoute(config) {
   const f = config.fabric;
   if (f.lakehouseId || f.pipelineId || Object.keys(f.notebooks ?? {}).length) return 'fabric';
   if (config.pax?.task || config.pax?.credentialTarget || config.sharePoint) return 'pax';
+  // A deployment can stop after creating the identity or workspace, before the Lakehouse exists.
+  if (config.setup?.approved || config.app.objectId || f.createdWorkspace || Object.keys(f.pendingItems ?? {}).length ||
+      config.semanticModel.id || config.keyVault.secretSetAt) return config.target ?? 'fabric';
   return undefined;
 }
 
@@ -111,10 +114,10 @@ export function holdTarget(ctx) {
  * Asks which route to set up, unless the record or --target has settled it. A record that has
  * started on one route stays on it.
  * @param {import('./install.js').Ctx} ctx
+ * @param {Target | null} [settled] Browser setup decides this from the record, never from draft answers.
  */
-export async function askTarget(ctx) {
+export async function askTarget(ctx, settled = settledRoute(ctx.config) ?? null) {
   const { config, ui } = ctx;
-  const settled = settledRoute(config);
   if (settled) {
     if (ctx.targetChosen && config.target !== settled) {
       throw new Error(`This install record is for the ${ROUTE_NAMES[settled]} route. Uninstall it first to change route, or pass --config with a new file name to set up a second copy.`);
@@ -122,7 +125,8 @@ export async function askTarget(ctx) {
     config.target = settled;
   } else if (!ctx.targetChosen) {
     ui.heading('Where it runs');
-    config.target = await ui.select(
+    /** @returns {Promise<Target>} */
+    const choose = () => ui.select(
       `Where should ${PRODUCT.name} run?`,
       [
         {
@@ -139,11 +143,18 @@ export async function askTarget(ctx) {
       ],
       /** @type {Target} */ (config.target ?? 'fabric'),
     );
+    for (;;) {
+      const selected = await choose();
+      const problem = selected === 'pax' && paxHostProblem(paxHostOf(ctx));
+      if (ui.web && problem) { ui.warn(problem); continue; }
+      config.target = selected;
+      break;
+    }
   }
   if (isPax(config)) {
     const problem = paxHostProblem(paxHostOf(ctx));
     if (problem) throw new Error(problem);
   }
-  ctx.save();
+  if (!ui.web) ctx.save();
   return config.target;
 }

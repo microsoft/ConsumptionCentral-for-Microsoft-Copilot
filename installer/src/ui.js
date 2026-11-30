@@ -70,6 +70,8 @@ export function createUi(opts = {}) {
     yes,
     /** The browser wizard, rather than the terminal. */
     web: false,
+    /** @param {boolean} enabled */
+    routeBack(enabled) {},
     beginSection() {},
     endSection() {},
     /**

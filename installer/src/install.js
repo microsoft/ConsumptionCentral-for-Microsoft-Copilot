@@ -181,123 +181,6 @@ async function canConsent(ctx) {
 }
 
 /**
- * The same clients, except that a call made again with the same arguments gets the first call's
- * answer. Going back runs the plan's questions again from the start: this keeps that quick, and
- * keeps the lists the same as the first time. A call that fails isn't kept.
- * @param {Apis} api
- * @returns {Apis}
- */
-export function memoApi(api) {
-  /** @type {Map<string, Promise<unknown>>} */
-  const seen = new Map();
-  const copy = (/** @type {unknown} */ v) => {
-    try {
-      return structuredClone(v);
-    } catch {
-      return v;
-    }
-  };
-  /** @param {string} client @param {string} name @param {unknown[]} args */
-  const keyOf = (client, name, args) => {
-    if (args.some((a) => typeof a === 'function')) return undefined;
-    try {
-      return `${client}.${name}(${JSON.stringify(args)})`;
-    } catch {
-      return undefined;
-    }
-  };
-  /** @param {string} client @param {object} target */
-  const wrap = (client, target) =>
-    new Proxy(target, {
-      get(t, name, receiver) {
-        const fn = Reflect.get(t, name, receiver);
-        if (typeof fn !== 'function' || typeof name !== 'string') return fn;
-        return (/** @type {unknown[]} */ ...args) => {
-          const key = keyOf(client, name, args);
-          if (key === undefined) return fn.apply(t, args);
-          let p = seen.get(key);
-          if (!p) {
-            const result = fn.apply(t, args);
-            if (!result || typeof result.then !== 'function') return result;
-            const mine = Promise.resolve(result);
-            seen.set(key, mine);
-            mine.catch(() => {
-              if (seen.get(key) === mine) seen.delete(key);
-            });
-            p = mine;
-          }
-          return p.then(copy);
-        };
-      },
-    });
-  return /** @type {Apis} */ (Object.fromEntries(Object.entries(api).map(([client, v]) => [client, v && typeof v === 'object' ? wrap(client, v) : v])));
-}
-
-/**
- * Runs the questions in `fn`, and runs them again from the start each time the user goes back.
- * The web UI gives the earlier answers again by itself, so it stops at the question before the
- * one the user was on. The config and the answers kept on `ctx` are put back first, and the API
- * calls are reused. The terminal can't go back, so there `fn` just runs.
- * @template T
- * @param {Ctx} ctx
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-export async function rewindable(ctx, fn) {
-  const ui = /** @type {{ begin?: () => void, end?: () => void }} */ (/** @type {unknown} */ (ctx.ui));
-  if (!ui.begin || !ui.end) return fn();
-  // save() writes this object, so it's put back in place rather than replaced.
-  const config = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (ctx.config));
-  const snapshot = structuredClone(config);
-  const { pendingSecret, pendingGithubToken, runFirstLoad, reloadHistoryDays, pendingUploads } = ctx;
-  const real = ctx.api;
-  ctx.api = memoApi(real);
-  ctx.liveApi = real;
-  ui.begin();
-  try {
-    for (;;) {
-      try {
-        return await fn();
-      } catch (err) {
-        if (/** @type {Error | undefined} */ (err)?.name !== 'GoBack') throw err;
-        for (const key of Object.keys(config)) delete config[key];
-        Object.assign(config, structuredClone(snapshot));
-        ctx.pendingSecret = pendingSecret;
-        ctx.pendingGithubToken = pendingGithubToken;
-        ctx.runFirstLoad = runFirstLoad;
-        ctx.reloadHistoryDays = reloadHistoryDays;
-        ctx.pendingUploads = pendingUploads;
-      }
-    }
-  } finally {
-    ctx.api = real;
-    delete ctx.liveApi;
-    ui.end();
-  }
-}
-
-/**
- * Set-up on the "No Fabric: SharePoint + PAX" route: its checks and questions, then its steps.
- * The browser asks the same questions as the terminal; the settings page is the Fabric route's.
- * @param {Ctx} ctx
- * @param {{ wait: boolean }} opts
- * @returns {Promise<boolean>}
- */
-async function installPax(ctx, opts) {
-  const pre = await paxPreflight(ctx);
-  const go = await rewindable(ctx, async () => {
-    await paxPlan(ctx, pre);
-    ctx.save();
-    return confirmPaxPlan(ctx, pre);
-  });
-  if (!go) {
-    ctx.ui.warn('Stopped before changing anything. Your answers are saved for next time.');
-    return true;
-  }
-  return paxInstall(ctx, pre, { wait: opts.wait });
-}
-
-/**
  * Full set-up, or a repair when the install record already has IDs.
  * @param {Ctx} ctx
  * @param {{ wait: boolean }} opts
@@ -305,26 +188,27 @@ async function installPax(ctx, opts) {
  *   waited for didn't leave a working model.
  */
 export async function install(ctx, opts) {
-  await askTarget(ctx);
-  if (isPax(ctx.config)) return installPax(ctx, opts);
   const { ui, config } = ctx;
-  let go;
-  /** @type {import('./steps/plan.js').Preflight | undefined} */
   let pre;
   if (ui.web) {
-    go = await reviewSetup(ctx);
-    if (go) pre = await preflight(ctx);
-  }
-  else {
-    pre = await preflight(ctx);
-    const checked = pre;
-    go = await rewindable(ctx, async () => {
+    const approval = await reviewSetup(ctx);
+    if (approval && approval.target === 'pax') return paxInstall(ctx, approval.pre, { wait: opts.wait });
+    pre = approval && approval.pre;
+  } else {
+    await askTarget(ctx);
+    if (isPax(config)) {
+      const checked = await paxPreflight(ctx);
+      await paxPlan(ctx, checked);
+      ctx.save();
+      if (await confirmPaxPlan(ctx, checked)) return paxInstall(ctx, checked, { wait: opts.wait });
+    } else {
+      const checked = await preflight(ctx);
       await plan(ctx, checked);
       ctx.save();
-      return confirmPlan(ctx, checked);
-    });
+      pre = await confirmPlan(ctx, checked) && checked;
+    }
   }
-  if (!go) {
+  if (!pre) {
     ui.warn('Stopped before changing anything. Your answers are saved for next time.');
     return true;
   }
@@ -965,12 +849,7 @@ export function preview(o) {
     mkdirSync(join(out, 'dataflow'), { recursive: true });
     for (const p of df.parts) writeFileSync(join(out, 'dataflow', p.path), Buffer.from(p.payload, 'base64'));
   }
-  const flows = flowsWanted(config);
-  if (flows.length) {
-    const defs = flowDefinitions({ ...ctx.config, app: { ...ctx.config.app, appId: ctx.config.app.appId ?? fake(8) } }, config.tenantId ?? fake(9));
-    mkdirSync(join(out, 'flows'), { recursive: true });
-    for (const kind of flows) writeFileSync(join(out, 'flows', FLOW_FILES[kind]), `${JSON.stringify(defs[kind].definition, null, 2)}\n`, 'utf8');
-  }
+  previewFlows(out, ctx.config, config.tenantId ?? fake(9));
   writeFileSync(join(out, 'schedule.json'), `${JSON.stringify(scheduleBody(config.schedule, o.now), null, 2)}\n`, 'utf8');
   const permissions = permissionsFor(ds);
   writeFileSync(
@@ -992,8 +871,17 @@ export function preview(o) {
   ui.note(`Notebooks, pipeline-content.json, schedule.json${withModel ? ', model.bim' : ''} and graph-permissions.txt, with placeholder IDs where none are known yet.`);
 }
 
+/** @param {string} out @param {Ctx['config']} config @param {string} tenantId */
+function previewFlows(out, config, tenantId) {
+  const flows = flowsWanted(config);
+  if (!flows.length) return;
+  const defs = flowDefinitions(config, tenantId);
+  mkdirSync(join(out, 'flows'), { recursive: true });
+  for (const kind of flows) writeFileSync(join(out, 'flows', FLOW_FILES[kind]), `${JSON.stringify(defs[kind].definition, null, 2)}\n`, 'utf8');
+}
+
 /**
- * The PAX route's preview: the scheduled task's refresh.json and scripts, and the app's permissions.
+ * The PAX route's preview: the scheduled task's refresh.json and scripts, flows and permissions.
  * @param {{ ui: import('./ui.js').Ui, config: import('./config.js').InstallConfig, sources: import('./sources.js').Sources }} o
  * @param {string} out
  */
@@ -1008,6 +896,7 @@ function previewPax(o, out) {
     folderPath: `/${PRODUCT.name}`,
   };
   const placeholder = { ...config, tenantId: config.tenantId ?? fake(0), app: { ...config.app, appId: config.app.appId ?? fake(1) }, sharePoint };
+  previewFlows(out, placeholder, placeholder.tenantId);
   const scripts = join(out, 'scripts');
   mkdirSync(scripts, { recursive: true });
   for (const f of scriptFiles(sources.paxScripts ?? [])) writeFileSync(join(scripts, f.name), f.body);

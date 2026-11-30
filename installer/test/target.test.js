@@ -142,6 +142,8 @@ test('settledRoute: a record keeps the route it started on; the workspace alone 
   const empty = emptyConfig();
   empty.pax = {};
   assert.equal(settledRoute(empty), undefined, 'an empty pax section settles nothing');
+  empty.setup = { completed: [], approved: true };
+  assert.equal(settledRoute(empty), 'fabric', 'a deployment approved before its first item ID was saved');
 });
 
 test('paxHostProblem: the PAX route needs a Windows PC, not Cloud Shell', () => {
@@ -242,6 +244,9 @@ test('parseCli: --target, deploy-app and the PAX route\'s flags', () => {
   assert.equal(parse([]).target, undefined);
   assert.deepEqual([parse([]).fabricFlags, parse([]).paxFlags], [[], []]);
   assert.equal(parse(['--target', 'pax']).target, 'pax');
+  const credits = parse(['preview', '--target', 'pax', '--data', 'costManagement=api,studioCredits=reports']);
+  assert.deepEqual(credits.dataSources, { costManagement: 'api', studioCredits: 'reports' });
+  assert.throws(() => parse(['preview', '--target', 'pax', '--data', 'costManagement=api,github=api']), /doesn't go with --target pax/);
   assert.equal(parse(['prereqs', '--target', 'fabric']).target, 'fabric');
   assert.throws(() => parse(['--target', 'azure']), /--target must be "fabric" or "pax"\./);
   assert.throws(() => parse(['--target', 'pax'], { ACC_CLOUD: 'PROD' }), /can't be set up from Azure Cloud Shell/);
