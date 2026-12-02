@@ -74,21 +74,23 @@ class NotebookTests(unittest.TestCase):
             "TENANT_ID": "00000000-0000-0000-0000-000000000001",
             "CLIENT_ID": "00000000-0000-0000-0000-000000000002",
             "KEY_VAULT_URL": "https://example.vault.azure.net/",
-            "CLIENT_SECRET_NAME": "test", "DAYS": 14,
+            "CLIENT_SECRET_NAME": "test", "DAYS": 14, "USER_DETAIL_LIMIT": 5000,
             "UUID": UUID, "datetime": datetime, "timedelta": timedelta, "timezone": timezone,
             "date": date, "GRAPH": "https://graph.microsoft.com",
             "notebookutils": item(credentials=item(getSecret=lambda *_: "test")),
             "requests": item(post=lambda *a, **k: item(status_code=200, json=lambda: {"access_token": "test"})),
             "app_token": lambda value: value["accessToken"], "GraphClient": lambda token: token,
             "collect": collector, "CollectionError": RuntimeError, "spark": spark,
-            "DateType": lambda: "date", "DoubleType": lambda: "double",
+            "DateType": lambda: "date", "DoubleType": lambda: "double", "LongType": lambda: "bigint",
             "StringType": lambda: "string", "StructField": lambda name, kind, _: (name, kind),
             "StructType": lambda fields: fields,
             "SERVICE_FILE": "services", "FUNDING_FILE": "funding", "BALANCE_FILE": "balance",
+            "USER_FILE": "users",
         }
 
     @staticmethod
-    def datasets(_client, start, _end, _now):
+    def datasets(_client, start, _end, _now, limit):
+        assert limit == 5000
         return {
             "services": (None, [{"Date": start.isoformat(), "ServiceId": "service",
                                   "ConsumedQuantity": 3, "Unit": "copilotCredit"}]),
@@ -97,6 +99,12 @@ class NotebookTests(unittest.TestCase):
             "balance": (None, [{"AsOfUTC": "now", "BillingMethod": "prepaid", "PurchasedQuantity": "",
                                 "ConsumedQuantity": 3, "RemainingQuantity": "", "Unit": "copilotCredit",
                                 "LastModifiedDateTime": ""}]),
+            "users": (None, [{"Date": start.isoformat(), "UserId": "user", "UserPrincipalName": "",
+                              "ServiceId": "cowork", "ConsumedQuantity": 2, "SessionCount": "",
+                              "Unit": "copilotCredit"},
+                             {"Date": start.isoformat(), "UserId": "other",
+                              "UserPrincipalName": "person@example.com", "ServiceId": "unattributed",
+                              "ConsumedQuantity": 1, "SessionCount": 4, "Unit": "copilotCredit"}]),
         }
 
     def test_reloads_windows_preserving_old_history_and_replaces_snapshot(self):
@@ -112,6 +120,10 @@ class NotebookTests(unittest.TestCase):
         exec(generated.RUN, context)
         self.assertEqual({row[1] for row in spark.table("copilot_cost_service_daily").rows}, {"older", "service"})
         self.assertEqual([row[1] for row in spark.table("copilot_cost_balance").rows], ["prepaid"])
+        start = today - timedelta(days=14)
+        self.assertEqual(spark.table("copilot_cost_user_service_daily").rows, [
+            (start, "user", None, "cowork", 2.0, None, "copilotCredit"),
+            (start, "other", "person@example.com", "unattributed", 1.0, 4, "copilotCredit")])
 
     def test_collection_or_schema_failure_prevents_all_writes(self):
         spark = Spark()
@@ -132,7 +144,7 @@ class NotebookTests(unittest.TestCase):
         spark.table("copilot_cost_service_daily").rows.append((old, "older", 2.0, "copilotCredit"))
 
         def empty(*_):
-            return {key: (None, []) for key in ("services", "funding", "balance")}
+            return {key: (None, []) for key in ("services", "funding", "balance", "users")}
 
         exec(generated.RUN, self.context(spark, empty))
         self.assertEqual([row[1] for row in spark.table("copilot_cost_service_daily").rows], ["older"])

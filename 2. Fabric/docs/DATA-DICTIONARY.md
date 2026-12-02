@@ -13,8 +13,8 @@ loads the same template and simply sees no Studio pages populated. Nothing needs
 
 Every table also carries **`_loaded_at`** (timestamp), written by the ingester. Not used by the
 report; useful when a number looks wrong and you need to know when it arrived. The exceptions are
-[`copilot_org_data`](#copilot_org_data), which is replaced whole on every run, and the
-[Azure tables](#azure-tables).
+[`copilot_org_data`](#copilot_org_data), which is replaced whole on every run, the
+[Azure tables](#azure-tables) and the [Graph credit tables](#graph-copilot-credit-tables).
 
 ---
 
@@ -508,6 +508,75 @@ Variance is judged on the priced meters only; cost on meters without a list pric
 
 ---
 
+## Graph Copilot credit tables
+
+[`Ingest_Copilot_Cost_Management`](../notebooks/Ingest_Copilot_Cost_Management.ipynb) writes these
+from the Microsoft Graph Cost Management beta, with app-only access. Each run reads the last `DAYS`
+completed UTC days again (14 by default) and replaces daily rows from that window's first day on,
+and monthly rows from that day's month on. Older rows stay. The balance is a snapshot and is
+replaced whole. Quantities are **credits, not currency**, and `Unit` is always `copilotCredit`. The
+four tables overlap at different grains: never add them to each other. See
+[Graph Copilot credit aggregates](../../docs/DATA-SOURCES.md#graph-copilot-credit-aggregates-beta)
+for permissions and caveats.
+
+### `copilot_cost_service_daily`
+
+**One row per completed UTC day × service.** The template's **Copilot Credit Service** table.
+
+| Column | Type | Notes |
+|---|---|---|
+| `Date` | date | UTC |
+| `ServiceId` | string | The API's governed service, e.g. `cowork` |
+| `ConsumedQuantity` | double | Credits |
+| `Unit` | string | `copilotCredit` |
+
+### `copilot_cost_funding_monthly`
+
+**One row per calendar month × funding class.** The template's **Copilot Credit Funding** table.
+The current month is partial.
+
+| Column | Type | Notes |
+|---|---|---|
+| `Month` | date | First day of the month |
+| `FundingClass` | string | As the API reports it, e.g. prepaid or pay-as-you-go |
+| `ConsumedQuantity` | double | Credits |
+| `Unit` | string | `copilotCredit` |
+| `LatestSourceDateTime` | string | Latest source timestamp from the record's data status; empty when absent |
+
+### `copilot_cost_balance`
+
+**One row per billing method**, as of the run. The template's **Copilot Credit Balance** table.
+
+| Column | Type | Notes |
+|---|---|---|
+| `AsOfUTC` | string | When the run took the snapshot |
+| `BillingMethod` | string | |
+| `PurchasedQuantity` | double | Credits; null when the API omits it |
+| `ConsumedQuantity` | double | Credits |
+| `RemainingQuantity` | double | Credits; null when the API omits it |
+| `Unit` | string | `copilotCredit` |
+| `LastModifiedDateTime` | string | From the record's data status; empty when absent |
+
+### `copilot_cost_user_service_daily`
+
+**One row per completed UTC day × user × service.** The template's **Copilot Credit User Service**
+table, which feeds `VivaCreditMetrics` and so the Cowork and Work IQ pages from its first completed
+Sunday–Saturday week.
+
+| Column | Type | Notes |
+|---|---|---|
+| `Date` | date | UTC |
+| `UserId` | string | Entra object ID. **Join key** to `viva_credits_weekly.entra_id`. |
+| `UserPrincipalName` | string | Null without the optional `User.Read.All` permission, or for users beyond `USER_DETAIL_LIMIT` |
+| `ServiceId` | string | From the user's usage detail, e.g. `cowork` or `copilotCode`; `unattributed` when the run's `USER_DETAIL_LIMIT` was reached or no detail was found |
+| `ConsumedQuantity` | double | Credits |
+| `SessionCount` | long | Only when the user-day used a single service; otherwise null |
+| `Unit` | string | `copilotCredit` |
+
+Per-user detail is not reconciled to the service totals.
+
+---
+
 ## How they relate
 
 ```
@@ -518,6 +587,7 @@ org_attributes ──────┬── user_principal_name ──── viva
                      └── user_principal_name ──── studio_user.user_email
 
 viva_credits_weekly ── spending_policy_id ─────── viva_spending_policy
+viva_credits_weekly ── entra_id ───────────────── copilot_cost_user_service_daily.UserId
 
 studio_tenant_daily ── environment_id ─────────── studio_agent.environment_id
 studio_agent ───────── agent_id ───────────────── studio_user.agent_id
@@ -529,4 +599,6 @@ matching UPN. That is why the combined page normalises to a monthly run rate per
 attempting a single per-person total across all three, and why it says so on its face.
 
 Where `copilot_org_data` has rows, it takes the place of `org_attributes` in every join above. The
-Azure tables share no key with any of these.
+Azure tables, and the Graph service, funding and balance tables, share no key with any of these.
+`copilot_cost_user_service_daily` is matched to Viva people by Entra ID, then user principal name,
+then person ID, inside the model's `VivaCreditMetrics` query rather than by a relationship.

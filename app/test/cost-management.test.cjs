@@ -50,6 +50,13 @@ test('Graph CSVs stay separate and render missing balance quantities as blanks',
   assert.match(html, /–/)
 })
 
+test('the per-user Graph CSV is skipped rather than read as service or org data', () => {
+  const user = file('CopilotCostUserServiceDaily.csv', 'Date,UserId,UserPrincipalName,ServiceId,ConsumedQuantity,SessionCount,Unit\n2026-01-01,u1,a@example.com,cowork,1.5,2,copilotCredit')
+  const { dataset, found } = buildDataset([service, user, funding, balance], 'fixture', false)
+  assert.deepEqual(found.map((f) => f.kind), ['costService', 'costFunding', 'costBalance'])
+  assert.deepEqual(dataset.costService.map((r) => r.credits), [2.5])
+})
+
 test('invalid or ambiguous Graph files fail instead of showing zero or duplicate totals', () => {
   assert.throws(() => buildDataset([service, service], 'fixture', false), /only one costService/)
   assert.throws(() => buildDataset([file('CopilotCostBalance.csv', 'bad\nvalue')], 'fixture', false), /unexpected schema/)

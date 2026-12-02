@@ -90,13 +90,19 @@ For manual setup, see the [preview flow instructions](flows/STUDIO-REPORTS-MANUA
 
 For the separate Graph Cost Management beta, import the [preview notebook](notebooks/Ingest_Copilot_Cost_Management.ipynb), attach the
 Lakehouse, and configure its tenant and client IDs and Key Vault secret name. Grant the app
-`CopilotCostManagement.Read.All` **application** permission with administrator consent. The
+`CopilotCostManagement.Read.All` **application** permission with administrator consent;
+optional `User.Read.All` adds user principal names to per-user rows. The
 notebook's execution identity, including its pipeline connection, needs permission to read that
 secret and write to the Lakehouse. Run the notebook before any dependent model refresh and stop
-refresh if it fails. Its service, funding and balance tables are separate credit views and must
-not be added together. Application authorization and app-only CSV collection have been tenant-validated;
-the Key Vault-backed notebook has not. The model includes these separate tables, but existing
-report visuals do not display them. Graph beta is not supported for production.
+refresh if it fails. It writes `copilot_cost_service_daily`, `copilot_cost_funding_monthly`,
+`copilot_cost_balance` and `copilot_cost_user_service_daily`. `USER_DETAIL_LIMIT` caps the
+per-user service detail requests per run (default 5,000). The per-user table feeds the Cowork
+and Work IQ pages from its first completed week, so the Viva Insights source becomes optional
+([how the two combine](../docs/DATA-SOURCES.md#graph-copilot-credit-aggregates-beta)). The
+service, funding and balance tables are separate credit views, must not be added together, and
+are not shown on report pages. Application authorization, app-only CSV collection and app-only
+per-user detail have been tenant-validated; the Key Vault-backed notebook has not. Graph
+beta is not supported for production.
 The local CSV collector is generated into this notebook by
 `docs/scripts/sync_copilot_cost_notebook.py`.
 

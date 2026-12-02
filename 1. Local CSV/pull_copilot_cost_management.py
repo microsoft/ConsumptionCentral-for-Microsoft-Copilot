@@ -4,6 +4,12 @@ Run after authenticating Azure CLI as a service principal, or pipe an app-only
 Graph access token to --token-stdin. The output files are independent views,
 not additive totals. Graph beta APIs are not supported for production use.
 Refresh consumers only after a successful exit.
+
+Per-user rows come from one userUsageRecords call per day plus one
+userUsageDetails call per active user and day, up to --user-details calls.
+Users past that limit, or without a raw detail, keep their daily total under
+the "unattributed" service. User principal names need User.Read.All; without
+it the Entra object ID is kept.
 """
 
 import argparse
@@ -16,8 +22,9 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 from pull_azure_ai import AzureCLI, CollectionError, publish
 
@@ -26,16 +33,28 @@ ROOT = GRAPH + "/beta/copilot/costManagement"
 SERVICE_FILE = "CopilotCostServiceDaily.csv"
 FUNDING_FILE = "CopilotCostFundingMonthly.csv"
 BALANCE_FILE = "CopilotCostBalance.csv"
+USER_FILE = "CopilotCostUserServiceDaily.csv"
 SERVICE_HEADERS = ["Date", "ServiceId", "ConsumedQuantity", "Unit"]
 FUNDING_HEADERS = ["Month", "FundingClass", "ConsumedQuantity", "Unit", "LatestSourceDateTime"]
 BALANCE_HEADERS = ["AsOfUTC", "BillingMethod", "PurchasedQuantity", "ConsumedQuantity",
                    "RemainingQuantity", "Unit", "LastModifiedDateTime"]
+USER_HEADERS = ["Date", "UserId", "UserPrincipalName", "ServiceId", "ConsumedQuantity",
+                "SessionCount", "Unit"]
+UNATTRIBUTED = "unattributed"
+USER_DETAILS = 5000
+GRAPH_PATHS = ("/beta/copilot/costManagement/", "/v1.0/users/")
+
+
+class GraphStatusError(CollectionError):
+    def __init__(self, code):
+        super().__init__(f"Graph request failed with HTTP {code}")
+        self.code = code
 
 
 def graph_url(url):
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or parsed.netloc.lower() != "graph.microsoft.com"
-            or not parsed.path.startswith("/beta/copilot/costManagement/")
+            or not parsed.path.startswith(GRAPH_PATHS)
             or parsed.fragment or "\\" in url or any(ord(c) <= 32 for c in url)):
         raise CollectionError("Invalid Graph request or continuation URL")
     return url
@@ -65,7 +84,7 @@ class GraphClient:
                 return data
             except HTTPError as exc:
                 if exc.code not in (429, 500, 502, 503, 504) or attempt == 3:
-                    raise CollectionError(f"Graph request failed with HTTP {exc.code}") from exc
+                    raise GraphStatusError(exc.code) from exc
                 retry = exc.headers.get("Retry-After")
                 if retry is not None and (not retry.isdecimal() or int(retry) > 3600):
                     raise CollectionError("Graph returned an invalid Retry-After") from exc
@@ -136,7 +155,106 @@ def distinct(rows, key):
     return list(result.values())
 
 
-def collect(client, start, end, as_of):
+def sessions(record):
+    value = record.get("sessionCount")
+    if value is None:
+        return ""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise CollectionError("Invalid sessionCount in Graph response")
+    return value
+
+
+def user_id(record):
+    value = text(record, "userId")
+    try:
+        return str(UUID(value))
+    except ValueError as exc:
+        raise CollectionError("Invalid userId in Graph response") from exc
+
+
+def user_services(client, user, day):
+    start = day.isoformat() + "T00:00:00Z"
+    end = (day + timedelta(days=1)).isoformat() + "T00:00:00Z"
+    url = ROOT + "/usageReports/userUsageDetails/" + quote(user, safe="") + "?" + urlencode(
+        {"startDateTime": start, "endDateTime": end, "$expand": "services"})
+    try:
+        detail = client.get(url)
+    except GraphStatusError as exc:
+        if exc.code == 404:  # usageDataUnavailable: no raw detail for this user and day.
+            return []
+        raise
+    items = detail.get("services")
+    if not isinstance(items, list):
+        raise CollectionError("Graph user detail has no services array")
+    totals = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise CollectionError("Invalid Graph user service record")
+        unit(item)
+        service = text(item, "id")
+        totals[service] = totals.get(service, 0) + quantity(item, "consumedQuantity")
+    return list(totals.items())
+
+
+def user_names(client, users, limit):
+    names = {}
+    for user in users[:limit]:
+        try:
+            data = client.get(GRAPH + "/v1.0/users/" + quote(user, safe="") + "?"
+                              + urlencode({"$select": "userPrincipalName"}))
+        except GraphStatusError as exc:
+            if exc.code == 404:
+                continue
+            if exc.code == 403:
+                print("User.Read.All is not granted; user rows keep the Entra object ID.")
+                break
+            raise
+        name = data.get("userPrincipalName")
+        if isinstance(name, str) and name:
+            names[user] = name
+    return names
+
+
+def collect_users(client, start, end, limit=USER_DETAILS):
+    rows, calls, capped = [], 0, 0
+    day = end - timedelta(days=1)
+    while day >= start:  # Newest days first, so the detail limit favours recent data.
+        url = ROOT + "/usageReports/userUsageRecords?" + urlencode(
+            {"startDate": day.isoformat(), "endDate": (day + timedelta(days=1)).isoformat(),
+             "$top": 100})
+        records = {}
+        for item in client.list(url):
+            if not isinstance(item, dict):
+                raise CollectionError("Invalid Graph user record")
+            unit(item)
+            # Later pages read current data, so a repeated user keeps the latest values.
+            records[user_id(item)] = (quantity(item, "consumedQuantity"), sessions(item))
+        for user, (total, count) in records.items():
+            if not total and not count:
+                continue
+            split = []
+            if total and calls < limit:
+                calls += 1
+                split = user_services(client, user, day)
+            elif total:
+                capped += 1
+            split = split or [(UNATTRIBUTED, total)]
+            for service, consumed in split:
+                rows.append({"Date": day.isoformat(), "UserId": user, "UserPrincipalName": "",
+                             "ServiceId": service, "ConsumedQuantity": consumed,
+                             "SessionCount": count if len(split) == 1 else "",
+                             "Unit": "copilotCredit"})
+        day -= timedelta(days=1)
+    if capped:
+        print(f"{capped} user-days exceeded the user detail limit and are unattributed.")
+    users = list(dict.fromkeys(row["UserId"] for row in rows))
+    names = user_names(client, users, max(limit, 0)) if users else {}
+    for row in rows:
+        row["UserPrincipalName"] = names.get(row["UserId"], "")
+    return distinct(rows, ["Date", "UserId", "ServiceId"])
+
+
+def collect(client, start, end, as_of, user_details=USER_DETAILS):
     if start >= end:
         raise CollectionError("The collection window must contain at least one completed UTC day")
     services = []
@@ -181,6 +299,7 @@ def collect(client, start, end, as_of):
         SERVICE_FILE: (SERVICE_HEADERS, distinct(services, ["Date", "ServiceId"])),
         FUNDING_FILE: (FUNDING_HEADERS, distinct(funding, ["Month", "FundingClass"])),
         BALANCE_FILE: (BALANCE_HEADERS, distinct(balance, ["BillingMethod"])),
+        USER_FILE: (USER_HEADERS, collect_users(client, start, end, user_details)),
     }
 
 
@@ -202,6 +321,7 @@ def app_token(payload):
 def preserve_history(outdir, datasets, start, end):
     for filename, column, window_start in (
         (SERVICE_FILE, "Date", start), (FUNDING_FILE, "Month", start.replace(day=1)),
+        (USER_FILE, "Date", start),
     ):
         headers, rows = datasets[filename]
         path = Path(outdir) / filename
@@ -231,20 +351,24 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", help="Output folder")
     parser.add_argument("--days", type=int, default=14, help="Completed UTC days to reload")
+    parser.add_argument("--user-details", type=int, default=USER_DETAILS,
+                        help="Per-user detail calls per run; 0 keeps user totals unattributed")
     parser.add_argument("--token-stdin", action="store_true", help="Read an app-only Graph token from standard input")
     args = parser.parse_args(argv)
     if not 1 <= args.days <= 366:
         parser.error("--days must be between 1 and 366")
+    if not 0 <= args.user_details <= 100000:
+        parser.error("--user-details must be between 0 and 100000")
     try:
         now = datetime.now(timezone.utc)
         end = now.date()
         token = ({"accessToken": sys.stdin.read().strip()} if args.token_stdin
                  else AzureCLI().run(["account", "get-access-token", "--resource", GRAPH]))
         datasets = collect(GraphClient(app_token(token)), end - timedelta(days=args.days), end,
-                           now.isoformat())
+                           now.isoformat(), args.user_details)
         preserve_history(args.folder, datasets, end - timedelta(days=args.days), end)
         publish(args.folder, datasets)
-        print("Graph credit aggregates collected. The three files are separate, not additive.")
+        print("Graph credit data collected. The files are separate views, not additive.")
     except CollectionError as exc:
         print(f"Collection failed: {exc}", file=sys.stderr)
         return 1

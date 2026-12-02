@@ -35,7 +35,7 @@ export const ACTIVITIES = {
     name: 'Run_Copilot_Cost_Management',
     label: 'Graph Copilot credit aggregates (beta)',
     timeout: '0.01:00:00',
-    does: 'Reads completed UTC service days, calendar-month funding and the current tenant credit balance as separate views.',
+    does: 'Reads completed UTC service and per-user days, calendar-month funding and the current tenant credit balance as separate views.',
     refreshAfter: 'Succeeded',
   },
   uploadRouter: {

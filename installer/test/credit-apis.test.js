@@ -67,13 +67,13 @@ test('scheduled Graph collector passes its token privately and uploads only afte
   const fixture = fileURLToPath(new URL('./credit-runner.ps1', import.meta.url));
   writeFileSync(runner, readFileSync(fixture));
   const script = join(folder, 'pull_copilot_cost_management.py');
-  const names = ['CopilotCostServiceDaily.csv', 'CopilotCostFundingMonthly.csv', 'CopilotCostBalance.csv'];
+  const names = ['CopilotCostServiceDaily.csv', 'CopilotCostFundingMonthly.csv', 'CopilotCostUserServiceDaily.csv', 'CopilotCostBalance.csv'];
   writeFileSync(script, `import sys\nfrom pathlib import Path\nassert sys.stdin.read().strip() == 'fixture-token'\nassert 'fixture-token' not in sys.argv\nfor name in ${JSON.stringify(names)}:\n (Path(sys.argv[1])/name).write_text('complete', encoding='utf-8')\n`);
   const run = () => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-File', runner, '-Source', join(RUNNER_DIR, 'refresh.ps1'), '-Python', python],
     { encoding: 'utf8', windowsHide: true });
   let result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /uploaded=3/);
+  assert.match(result.stdout, /uploaded=4;.*restored=CopilotCostServiceDaily\.csv,CopilotCostFundingMonthly\.csv,CopilotCostUserServiceDaily\.csv$/m);
   writeFileSync(script, "import sys\nsys.stdin.read()\nprint('fixture collection failure', file=sys.stderr)\nsys.exit(7)\n");
   result = run();
   assert.equal(result.status, 0, result.stdout + result.stderr);

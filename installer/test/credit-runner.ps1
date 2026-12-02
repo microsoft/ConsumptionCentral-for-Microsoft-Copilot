@@ -14,10 +14,11 @@ $script:WorkDir = Join-Path $PSScriptRoot 'work'
 $script:GraphToken = 'fixture-token'
 $script:PythonCommand = @($Python)
 $script:Uploaded = 0
+$script:Restored = @()
 function Test-Python {}
 function Get-FolderSegments { 'Reports' }
-function Get-DrivePath { param($Segments) 'fixture' }
-function Invoke-Graph { param($Path) [pscustomobject]@{ Status = 404 } }
+function Get-DrivePath { param($Segments) $Segments[-1] }
+function Invoke-Graph { param($Path) $script:Restored += $Path; [pscustomobject]@{ Status = 404 } }
 function Send-File {
   param($Path, $Name, $Segments)
   if ([System.IO.File]::ReadAllText($Path) -ne 'complete') { throw 'Incomplete file uploaded' }
@@ -28,5 +29,5 @@ try { Invoke-CreditRefresh } catch {
   if ($_.Exception.Message -notmatch 'fixture collection failure') { throw }
   $failed = $true
 }
-Write-Host "uploaded=$script:Uploaded; failed=$failed"
+Write-Host "uploaded=$script:Uploaded; failed=$failed; restored=$($script:Restored -join ',')"
 if ($failed -and $script:Uploaded -ne 0) { throw 'Uploaded after a failed collector' }

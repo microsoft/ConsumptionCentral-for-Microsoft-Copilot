@@ -7,6 +7,9 @@ interface Parsed {
   rows: Rec[]
 }
 
+/** The per-user Graph CSV feeds the report's Cowork pages; the app doesn't read it. */
+export const isCostUserUsage = (headers: string[]) => has(headers, 'Date', 'UserId', 'ServiceId', 'ConsumedQuantity', 'Unit')
+
 export function detectCostManagement(headers: string[], name = ''): SourceKind | null {
   if (has(headers, 'Date', 'ServiceId', 'ConsumedQuantity', 'Unit')) return 'costService'
   if (has(headers, 'Month', 'FundingClass', 'ConsumedQuantity', 'Unit', 'LatestSourceDateTime')) return 'costFunding'

@@ -288,21 +288,25 @@ passes its app-only Graph token to the shared collector through standard input, 
 through command-line arguments. **Python 3.10+ is required only when this source is enabled**.
 
 Grant **CopilotCostManagement.Read.All application permission** and administrator consent
-on the existing app. API authorization must also permit the requests. The collector reloads
-fourteen completed UTC service days and the matching funding months, preserves older CSV/Delta
-history, and replaces the balance. On a new PC it restores cumulative CSVs from SharePoint first.
-Any collection/upload failure fails the refresh; the three files/tables are not one transaction,
+on the existing app. API authorization must also permit the requests. **User.Read.All** is
+optional: with it, per-user rows carry user principal names; without it they keep the Entra
+object ID. The installer requests User.Read.All only for the sources that already need it.
+The collector reloads fourteen completed UTC days of service and per-user usage and the
+matching funding months, preserves older CSV/Delta history, and replaces the balance. On a new
+PC it restores the cumulative service, per-user and funding CSVs from SharePoint first. Any
+collection/upload failure fails the refresh; the four files/tables are not one transaction,
 so do not refresh downstream consumers after a failed run.
 
-The three optional **Copilot Credit** model tables and the app's **Credit aggregates** view
-remain separate from product/person facts and from one another. Credits are not currency;
-never sum the overlapping service, funding and balance views. The app reads the three CSV
-files alongside other selected inputs. Manual routes are documented in
+Per-user usage (**Copilot Credit User Service**) feeds the Cowork and Work IQ pages from the
+first completed Sunday–Saturday UTC week it covers. Viva Insights stays optional, for earlier
+weeks and for policy limits; weeks before that cutover still come from Viva. The service,
+funding and balance tables remain separate from product/person facts and from one another.
+Credits are not currency; never sum the overlapping service, funding and balance views. The
+app reads the CSV files alongside other selected inputs. Manual routes are documented in
 [Local CSV](../1.%20Local%20CSV/README.md) and [Fabric](../2.%20Fabric/README.md).
-Graph beta is not supported for production. App authorization and app-only CSV collection
-have been tenant-validated, and Desktop has loaded the resulting CSVs. Nonempty service usage,
-the Key Vault-backed notebook and service rendering remain unverified. Existing report visuals
-do not display the separate Graph tables.
+Graph beta is not supported for production. App authorization, app-only CSV collection and
+app-only per-user detail have been tenant-validated, and Desktop has loaded the resulting CSVs.
+The Key Vault-backed notebook and service rendering remain unverified.
 
 ### Fabric Studio reports configuration
 
