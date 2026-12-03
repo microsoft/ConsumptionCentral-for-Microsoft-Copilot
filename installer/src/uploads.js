@@ -184,13 +184,13 @@ export const DATA_SOURCES = [
   {
     id: 'costManagement',
     label: 'Graph Copilot credit aggregates (beta)',
-    description: 'Separate daily service usage, monthly funding and tenant balance; credits, not currency.',
+    description: 'Daily service and per-user usage, monthly funding and tenant balance; credits, not currency.',
     modes: ['api', 'skip'],
     defaultMode: 'skip',
     group: USAGE_GROUP,
     modeLabels: { api: 'Connected (New API: Graph beta)' },
     hints: {
-      api: 'Requires admin consent for CopilotCostManagement.Read.All application permission and API authorization. Beta is not supported for production. These overlapping aggregate views do not replace Viva or add to product totals.',
+      api: 'Requires admin consent for CopilotCostManagement.Read.All application permission and API authorization; User.Read.All is optional, for user principal names. Beta is not supported for production. Per-user usage feeds the Cowork and Work IQ pages from the first completed week it covers; Viva stays optional for earlier history and policy limits. The service, funding and balance views overlap and do not add to product totals.',
     },
   },
 ];

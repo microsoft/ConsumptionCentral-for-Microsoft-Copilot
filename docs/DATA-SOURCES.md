@@ -22,7 +22,7 @@ The single question most people arrive with. Answered once, here:
 | [GitHub Copilot](#3-github-copilot-ai-credits) | REST API | **No** |
 | [Entra org attributes](#5-org-attributes--microsoft-entra-optional) | Graph PowerShell on a schedule, or the [`Ingest_Org_Graph`](../2.%20Fabric/notebooks/Ingest_Org_Graph.ipynb) Fabric notebook | **No** |
 | [Copilot Studio](#2-copilot-studio-credits) | Fabric licensing flow, or opt-in [usage reports preview](../installer/README.md#copilot-studio-usage-reports-preview) on Fabric and No Fabric (delegated admin; previous 14 days; no per-user rows) | **Partly** — CSV remains the fallback and is needed for older history and user detail not supplied by reports. File-backed templates expose preview resources and environment billing in separate tables. |
-| [Graph credit aggregates](#graph-copilot-credit-aggregates-beta) | Opt-in app-only Graph collector: Fabric notebook or No Fabric scheduled PC refresh | **No**, after application consent and API authorization |
+| [Graph credit aggregates](#graph-copilot-credit-aggregates-beta) | Opt-in app-only Graph collector: Fabric notebook or No Fabric scheduled PC refresh. Its per-user usage feeds the Cowork / Work IQ pages from its first completed week | **No**, after application consent and API authorization |
 | [Azure AI Foundry](#4-azure-ai-foundry) | Cost Management Query API + Azure Monitor; scheduled Python collector or Fabric notebook, which also records Copilot pay-as-you-go | **No** |
 
 For manually downloaded exports, a [Power Automate flow](../2.%20Fabric/flows/) can land
@@ -35,31 +35,63 @@ the file in the right place. Azure collection does not require that flow.
 Use `--data costManagement=api` on either installer route; the default is **skip**.
 Manual installations use the [Python collector](../1.%20Local%20CSV/README.md) or
 [Fabric notebook](../2.%20Fabric/notebooks/Ingest_Copilot_Cost_Management.ipynb).
-An administrator grants **CopilotCostManagement.Read.All application permission** on the
-existing app registration. This one role covers service/funding reports and the tenant balance.
-Reports-only applications may instead request **CopilotCostManagement-Reports.Read.All**,
-but this collector also requests balance, so that narrower role is insufficient here.
+An administrator grants application permissions on the existing app registration, with
+administrator consent; API authorization must also permit the requests:
 
-The collector reloads fourteen completed UTC service days and their calendar funding months,
-preserves older history, and replaces the balance snapshot. Output is
-`CopilotCostServiceDaily.csv`, `CopilotCostFundingMonthly.csv`, and `CopilotCostBalance.csv`;
-Fabric writes `copilot_cost_service_daily`, `copilot_cost_funding_monthly`, and
-`copilot_cost_balance`. Each active template contains three optional, disconnected
-**Copilot Credit** tables. The app exposes the CSVs under **Credit aggregates**.
-Missing files/tables yield empty optional views; invalid supplied data fails refresh.
+| Permission | Why |
+|---|---|
+| **CopilotCostManagement.Read.All** | Required. The tenant balance needs it, and it also covers the service, funding and per-user usage reports. **CopilotCostManagement-Reports.Read.All** covers only service and funding, so it is insufficient here. |
+| **User.Read.All** | Optional. Adds user principal names to per-user rows; without it they keep the Entra object ID, and a 403 on the lookup is not an error. |
+
+Some Cost Management permissions may not yet appear in the Entra permission picker.
+
+The collector reloads fourteen completed UTC days of service and per-user usage and their
+calendar funding months, preserves older history, and replaces the balance snapshot:
+
+| CSV | Fabric table | Template table | Grain |
+|---|---|---|---|
+| `CopilotCostServiceDaily.csv` | `copilot_cost_service_daily` | Copilot Credit Service | Day × service |
+| `CopilotCostFundingMonthly.csv` | `copilot_cost_funding_monthly` | Copilot Credit Funding | Month × funding class |
+| `CopilotCostBalance.csv` | `copilot_cost_balance` | Copilot Credit Balance | Snapshot × billing method |
+| `CopilotCostUserServiceDaily.csv` | `copilot_cost_user_service_daily` | Copilot Credit User Service | Day × user × service |
+
+Per-user rows come from the daily user usage report, then one usage-detail request per active
+user-day to split credits by service. `--user-details` (Local CSV) or `USER_DETAIL_LIMIT`
+(notebook) caps those requests per run, default 5,000. A user-day over the cap, or whose
+detail is not found, is kept under service **Unattributed**. Session counts are filled only
+when the user-day used a single service. Missing files/tables yield empty optional views;
+invalid supplied data fails refresh.
+
+**How per-user usage reaches the report.** `VivaCreditMetrics`, the table behind the Cowork and
+Work IQ pages, takes completed Sunday–Saturday UTC weeks from **Copilot Credit User Service**
+from the first such week it covers (the cutover), and keeps
+[Viva Insights](#1-cowork--work-iq-credits--viva-insights-consumption-dashboard) rows for weeks
+before the cutover or after the last API week. A week counts once it has ended and the
+collector has data through its last day; the newest week can still change on the next run.
+If Viva already has data for a cutover week that the API covers only in part, the cutover moves
+a week later. Viva is therefore optional: it adds earlier history, policy limits and org
+attributes. API rows are matched to a person's latest Viva row by Entra ID, then user
+principal name, then person ID, and take that row's limits and attributes; unmatched users
+show no limits. De-identified Viva exports match only through Entra ID or user principal
+name. The service, funding and balance tables stay separate and are not shown on report pages.
+The app shows those three CSVs under **Credit aggregates** and skips the per-user CSV.
 
 These are **credits, not currency or invoice settlement**. Service, funding and balance
 are overlapping views at different grains; never add them together or add them to
-Cowork, Studio or per-person totals. App-only authorization, collection and file-backed Desktop
-loading have been checked. The service report was empty; nonempty service ingestion, the
-Key Vault-backed notebook, service refresh and live rendering remain unverified.
-The existing report visuals do not display these separate Graph views.
-Graph beta is not supported for production use.
+Cowork, Studio or per-person totals. Per-user detail is not reconciled to the processed
+totals, and covers every service the API reports. App-only authorization, collection and
+file-backed Desktop loading have been checked, and app-only per-user records, per-service
+detail and user principal name lookups have returned data. The service report was empty in the
+first test; nonempty service ingestion, the Key Vault-backed notebook, service refresh and live
+rendering remain unverified. Graph beta is not supported for production use.
 See Microsoft's [Cost Management overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/api/admin-settings/cost-management/overview).
 
 ## 1. Cowork / Work IQ credits — Viva Insights Consumption Dashboard
 
 The main source. Person × week credit consumption for the usage-based-billing Copilot services.
+With the [Graph source](#graph-copilot-credit-aggregates-beta) enabled, weeks from its cutover come
+from Graph per-user usage instead, and this export becomes optional: it supplies earlier weeks,
+policy limits and org attributes.
 
 ### Where
 

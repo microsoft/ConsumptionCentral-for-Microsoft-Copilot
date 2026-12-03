@@ -4,9 +4,11 @@ import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from datetime import date
 from email.message import Message
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
@@ -22,6 +24,8 @@ class Client:
         self.urls.append(url)
         if "serviceUsageRecords" in url:
             return [{"serviceId": "cowork", "consumedQuantity": 1.5, "unit": "copilotCredit"}]
+        if "userUsageRecords" in url:
+            return []
         return [{"fundingClass": "prepaid", "consumedQuantity": 3,
                  "unit": "copilotCredit", "dataStatus": None}]
 
@@ -29,6 +33,33 @@ class Client:
         self.urls.append(url)
         return {"billingMethodBalances": [
             {"billingMethod": "payAsYouGo", "consumedQuantity": 2, "unit": "copilotCredit"}]}
+
+
+USER_A = "11111111-1111-4111-8111-111111111111"
+USER_B = "22222222-2222-4222-8222-222222222222"
+
+
+class UserClient:
+    def __init__(self, names_status=None):
+        self.urls, self.names_status = [], names_status
+
+    def list(self, url):
+        self.urls.append(url)
+        return [{"userId": USER_A, "consumedQuantity": 4, "sessionCount": 9, "unit": "copilotCredit"},
+                {"userId": USER_B, "consumedQuantity": 1, "sessionCount": 1, "unit": "copilotCredit"},
+                {"userId": USER_A, "consumedQuantity": 5, "sessionCount": 3, "unit": "copilotCredit"}]
+
+    def get(self, url):
+        self.urls.append(url)
+        path = urlsplit(url).path
+        if path.endswith("/userUsageDetails/" + USER_A):
+            return {"userId": USER_A, "consumedQuantity": 5, "unit": "copilotCredit", "services": [
+                {"id": "cowork", "consumedQuantity": 3, "unit": "copilotCredit"},
+                {"id": "workIQ", "consumedQuantity": 2, "unit": "copilotCredit"}]}
+        if path.endswith("/v1.0/users/" + USER_A) and self.names_status is None:
+            return {"userPrincipalName": "Person.A@example.com"}
+        raise collector.GraphStatusError(self.names_status if "/v1.0/users/" in path
+                                         and self.names_status else 404)
 
 
 def jwt(claims):
@@ -102,6 +133,47 @@ class CollectorTests(unittest.TestCase):
             collector.collect(client, date(2026, 1, 1), date(2026, 1, 2), "now")
         with self.assertRaises(CollectionError):
             collector.distinct([{"key": "x", "value": 1}, {"key": "x", "value": 2}], ["key"])
+
+    def test_user_rows_split_by_service_with_names(self):
+        client = UserClient()
+        rows = collector.collect_users(client, date(2026, 7, 1), date(2026, 7, 2))
+        self.assertEqual(parse_qs(urlsplit(client.urls[0]).query),
+                         {"startDate": ["2026-07-01"], "endDate": ["2026-07-02"], "$top": ["100"]})
+        self.assertEqual(parse_qs(urlsplit(client.urls[1]).query),
+                         {"startDateTime": ["2026-07-01T00:00:00Z"],
+                          "endDateTime": ["2026-07-02T00:00:00Z"], "$expand": ["services"]})
+        found = {(r["UserId"], r["ServiceId"]): (r["ConsumedQuantity"], r["SessionCount"],
+                                                 r["UserPrincipalName"]) for r in rows}
+        self.assertEqual(found, {
+            (USER_A, "cowork"): (3, "", "Person.A@example.com"),
+            (USER_A, "workIQ"): (2, "", "Person.A@example.com"),
+            (USER_B, "unattributed"): (1, 1, ""),  # 404: no raw detail for the day.
+        })
+
+    def test_user_detail_limit_and_missing_user_read(self):
+        client = UserClient(names_status=403)
+        with redirect_stdout(io.StringIO()) as output:
+            rows = collector.collect_users(client, date(2026, 7, 1), date(2026, 7, 3), limit=1)
+        details = [u for u in client.urls if "userUsageDetails" in u]
+        self.assertEqual(len(details), 1)
+        self.assertIn("startDateTime=2026-07-02", details[0])
+        self.assertEqual(len([u for u in client.urls if "/v1.0/users/" in u]), 1)
+        self.assertEqual({r["UserPrincipalName"] for r in rows}, {""})
+        self.assertEqual(sorted((r["Date"], r["ServiceId"]) for r in rows if r["UserId"] == USER_A),
+                         [("2026-07-01", "unattributed"), ("2026-07-02", "cowork"),
+                          ("2026-07-02", "workIQ")])
+        self.assertIn("User.Read.All", output.getvalue())
+        self.assertIn("exceeded the user detail limit", output.getvalue())
+
+    def test_invalid_user_id_or_failed_detail_fails(self):
+        client = UserClient()
+        client.list = lambda url: [{"userId": "../x", "consumedQuantity": 1, "unit": "copilotCredit"}]
+        with self.assertRaises(CollectionError):
+            collector.collect_users(client, date(2026, 7, 1), date(2026, 7, 2))
+        client = UserClient()
+        client.get = Mock(side_effect=collector.GraphStatusError(503))
+        with self.assertRaises(CollectionError):
+            collector.collect_users(client, date(2026, 7, 1), date(2026, 7, 2))
 
     def test_graph_throttling_waits_for_retry_after(self):
         headers = Message()

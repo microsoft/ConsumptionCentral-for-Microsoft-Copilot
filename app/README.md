@@ -127,6 +127,7 @@ Click **Change data** in the header and drop in any of the Local CSV path's expo
 | Graph service credits | `CopilotCostServiceDaily.csv` | `Date`, `ServiceId`, `ConsumedQuantity`, `Unit` |
 | Graph funding credits | `CopilotCostFundingMonthly.csv` | `Month`, `FundingClass`, `ConsumedQuantity`, `Unit`, `LatestSourceDateTime` |
 | Graph balance | `CopilotCostBalance.csv` | `AsOfUTC`, `BillingMethod`, `PurchasedQuantity`, `ConsumedQuantity`, `RemainingQuantity`, `Unit`, `LastModifiedDateTime` |
+| Graph per-user credits (skipped) | `CopilotCostUserServiceDaily.csv` | `Date`, `UserId`, `ServiceId`, `ConsumedQuantity`, `Unit`. Recognised so a whole export folder loads, but not read: it feeds the Power BI Cowork pages |
 | People metadata | `PeopleMetaData.csv`, `CoworkTaskPeopleMetaData.csv` | `PeopleHistoricalId` without `PersonId` |
 | Spending policies | `SpendingPolicyMetadata.csv` | `SpendingPolicyId` + `PlanLimit` |
 | Person–policy map | `PersonPolicyMap.csv` | `PersonId` + `SpendingPolicyId` |

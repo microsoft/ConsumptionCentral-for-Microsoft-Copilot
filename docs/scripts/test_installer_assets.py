@@ -66,6 +66,8 @@ AZURE_SCHEMAS = {
 
 GET_TABLE_CALL = re.compile(r'\bGetTable\s*\(\s*"([^"]+)"\s*\)')
 GET_TABLE_LIST = re.compile(r"\bList\.Transform\(\s*([A-Za-z_]\w*)\s*,\s*GetTable\s*\)")
+# The optional Graph credit tables navigate the source directly, so a missing table stays empty.
+FABRIC_ITEM = re.compile(r'\bFabricSource\s*\{\s*\[\s*Schema\s*=\s*"dbo"\s*,\s*Item\s*=\s*"([^"]+)"\s*\]\s*\}')
 
 
 def load_manifest():
@@ -416,7 +418,7 @@ class FabricTemplate(unittest.TestCase):
     def reads(self):
         tables = {}
         for name, body in self.bodies.items():
-            for table in GET_TABLE_CALL.findall(body):
+            for table in GET_TABLE_CALL.findall(body) + FABRIC_ITEM.findall(body):
                 tables.setdefault(table, set()).add(name)
             for variable in GET_TABLE_LIST.findall(body):
                 items = m_list(body, variable)
@@ -446,6 +448,7 @@ class FabricTemplate(unittest.TestCase):
     def test_every_table_read_is_written(self):
         reads = self.reads()
         self.assertIn("viva_credits_weekly", reads)
+        self.assertIn("copilot_cost_user_service_daily", reads)
         for table, readers in sorted(reads.items()):
             with self.subTest(table=table):
                 self.assertIn(table, self.writers, f"read by {sorted(readers)} but no notebook writes it")

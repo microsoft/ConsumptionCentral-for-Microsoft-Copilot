@@ -57,7 +57,11 @@ PROFILES = {
         # Viva Direct PBIT on 2026-09-10, plus the pre-performance repair
         # revision. No other historical revisions are accepted.
         "previous_sha256": {
-            "VivaCreditMetrics": ("679d7b773d70f49d4b83e96c68b2b957b82c58cb7c9593588132c68b32f5653b",),
+            "VivaCreditMetrics": (
+                "679d7b773d70f49d4b83e96c68b2b957b82c58cb7c9593588132c68b32f5653b",
+                # Before the Graph credit API-first step (docs/scripts/fix_credit_api_viva_first.py).
+                "e61cb7e1981222dd2ed4ac6045c055f3cbe951c524a1c15aee842b2428565bf6",
+            ),
             "VivaOrgFromMetrics": (
                 "2a275ab05362f73d5d90dfb8aff141dcfadc782524b6d259e15865c2b18faa36",
                 "4597da3450a6f90fcfe193db09f5bac412929ea7a1c46d38663b9f2149615ddb",
@@ -91,6 +95,8 @@ PROFILES = {
             "CreditsWeekly": "16d92f31d66c0a93d60dd2adde9d45e3d9c9d51d8099985c45490a96ed83f878",
         },
         "previous_sha256": {
+            # Before the Graph credit API-first step (docs/scripts/fix_credit_api_viva_first.py).
+            "VivaCreditMetrics": ("b52ed5744c3440c4a1232ac566f902bba602f14de333e0bcd9281ae5cc797ff2",),
             "VivaOrgFromMetrics": ("2a275ab05362f73d5d90dfb8aff141dcfadc782524b6d259e15865c2b18faa36",),
             "OrgNormalised": ("36910cedfc5326e679481a30d07acc343812f4949dbf99ca88d8afe332f4e996",),
         },

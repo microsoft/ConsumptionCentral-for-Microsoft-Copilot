@@ -31,6 +31,11 @@ TABLES = {
          ("ConsumedQuantity", "number"), ("RemainingQuantity", "number"), ("Unit", "text"),
          ("LastModifiedDateTime", "text")],
     ),
+    "Copilot Credit User Service": (
+        "copilot_cost_user_service_daily", "CopilotCostUserServiceDaily.csv",
+        [("Date", "date"), ("UserId", "text"), ("UserPrincipalName", "text"), ("ServiceId", "text"),
+         ("ConsumedQuantity", "number"), ("SessionCount", "number"), ("Unit", "text")],
+    ),
 }
 
 
@@ -142,10 +147,13 @@ def build(raw):
     if not changes:
         return raw, []
     for document, original, key in ((schema, before_schema, "tables"), (unapplied, before_pending, "queries")):
-        masked = copy.deepcopy(document)
-        target = masked["model"] if key == "tables" else masked
-        target[key] = [x for x in target[key] if x["name"] not in TABLES]
-        require(masked == original, "Unexpected change outside credit API tables")
+        masked = []
+        for item in (document, original):
+            item = copy.deepcopy(item)
+            target = item["model"] if key == "tables" else item
+            target[key] = [x for x in target[key] if x["name"] not in TABLES]
+            masked.append(item)
+        require(masked[0] == masked[1], "Unexpected change outside credit API tables")
     updates = {"DataModelSchema": encode_schema(schema), "UnappliedChanges": encode_pending(unapplied)}
     candidate = package.rebuild(updates)
     check = Package(candidate)

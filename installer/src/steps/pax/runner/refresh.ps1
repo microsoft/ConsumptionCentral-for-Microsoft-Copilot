@@ -1361,8 +1361,10 @@ function Invoke-CreditRefresh {
   Test-Python
   $folder = Join-Path $script:WorkDir 'credit-aggregates'
   New-Item -ItemType Directory -Path $folder -Force | Out-Null
-  $names = @('CopilotCostServiceDaily.csv', 'CopilotCostFundingMonthly.csv', 'CopilotCostBalance.csv')
-  foreach ($name in $names[0..1]) {
+  # The balance is a snapshot; the other files keep history the collector extends.
+  $history = @('CopilotCostServiceDaily.csv', 'CopilotCostFundingMonthly.csv', 'CopilotCostUserServiceDaily.csv')
+  $names = $history + @('CopilotCostBalance.csv')
+  foreach ($name in $history) {
     $local = Join-Path $folder $name
     if (Test-Path -LiteralPath $local -PathType Leaf) { continue }
     $response = Invoke-Graph -Path (Get-DrivePath (@(Get-FolderSegments) + $name))

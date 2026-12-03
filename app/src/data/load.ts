@@ -20,7 +20,7 @@ import type {
 } from './types'
 import { ALL_USERS, INTENSITY, NOT_SET, ZERO_GUID } from './types'
 import { intensityBand } from '../metrics/stats'
-import { detectCostManagement, readCostBalance, readCostFunding, readCostService } from './costManagement'
+import { detectCostManagement, isCostUserUsage, readCostBalance, readCostFunding, readCostService } from './costManagement'
 
 interface Parsed {
   name: string
@@ -31,6 +31,7 @@ interface Parsed {
 /** Works out which export a file is from its headers, falling back to the file name. */
 export function detectKind(headers: string[], name: string): SourceKind | null {
   const n = hkey(name)
+  if (isCostUserUsage(headers)) return null
   const costManagement = detectCostManagement(headers, name)
   if (costManagement) return costManagement
   if (has(headers, 'Total Cowork tasks') || (has(headers, 'TaskCategory') && has(headers, 'MetricDate'))) return 'tasks'

@@ -194,8 +194,107 @@ let
         in
             Typed
     ),
+    // API first: completed Graph Cost Management weeks (Sunday to Saturday, UTC) replace the
+    // Viva weeks they cover, from the first API week on. Viva keeps earlier history and gives
+    // each person's limits and org attributes from their latest Viva row. A partial first API
+    // week is used only when Viva has no data for it. No data source is read in this step.
+    __VivaCreditMetricsApiFirst =
+        let
+            Viva = __VivaCreditMetricsUnlabelled,
+            Columns = Table.ColumnNames(Viva),
+            Fold = (v as any) as nullable text =>
+                if v = null then null
+                else let t = Text.Lower(Text.Trim(Text.From(v))) in if t = "" then null else t,
+            Loaded = try Table.Buffer(Table.SelectRows(#"Copilot Credit User Service",
+                each [Date] <> null and Fold([UserId]) <> null and [ConsumedQuantity] <> null)) otherwise null,
+            Dates = if Loaded = null then {} else List.Buffer(Loaded[Date]),
+            ApiStart = List.Min(Dates),
+            ApiLatest = List.Max(Dates),
+            Today = Date.From(DateTimeZone.RemoveZone(DateTimeZone.UtcNow())),
+            AsOf = try List.Max(List.Transform(
+                List.Select(#"Copilot Credit Balance"[AsOfUTC], each _ <> null and Text.Length(_) >= 10),
+                each Date.FromText(Text.Start(_, 10), [Format="yyyy-MM-dd", Culture="en-US"]))) otherwise null,
+            CollectedThrough = List.Max(List.RemoveNulls({ApiLatest, if AsOf = null then null else Date.AddDays(AsOf, -1)})),
+            FirstWeek = if ApiStart = null then null else Date.StartOfWeek(ApiStart, Day.Sunday),
+            VivaLatest = List.Max(List.RemoveNulls(Table.Column(Viva, "MetricDate"))),
+            Cutover =
+                if FirstWeek = null then null
+                else if VivaLatest = null or VivaLatest < FirstWeek or ApiStart = FirstWeek then FirstWeek
+                else Date.AddDays(FirstWeek, 7),
+            Weeks = if Cutover = null then null else Table.AddColumn(Table.AddColumn(Loaded,
+                "__Week", each Date.StartOfWeek([Date], Day.Sunday), type date),
+                "__User", each Fold([UserId]), type text),
+            Rows = if Weeks = null then null else Table.SelectRows(Weeks, each [Date] >= Cutover
+                and Date.AddDays([__Week], 6) <= CollectedThrough and Date.AddDays([__Week], 7) <= Today),
+            Weekly = if Rows = null then null else Table.Buffer(Table.Group(Rows, {"__Week", "__User", "ServiceId"}, {
+                {"CreditsUsed", each List.Sum([ConsumedQuantity]), type number},
+                {"SessionCount", each
+                    let s = List.RemoveNulls([SessionCount]) in if List.IsEmpty(s) then null else Number.Round(List.Sum(s)),
+                    type nullable number},
+                {"Upn", each List.Max(List.RemoveNulls(List.Transform([UserPrincipalName],
+                    each if Fold(_) = null then null else Text.Trim(Text.From(_))))), type nullable text}
+            })),
+            LastWeek = if Weekly = null or Table.IsEmpty(Weekly) then null else List.Max(Weekly[__Week]),
+            VivaKept = Table.SelectRows(Viva, each [MetricDate] = null or [MetricDate] < Cutover or [MetricDate] > LastWeek),
+            Text0 = (v as any) as text => if v = null then "" else Text.From(v),
+            Keyed = Table.AddColumn(Table.SelectRows(Viva, each [PersonId] <> null), "__Key", each
+                (if [MetricDate] = null then "" else Date.ToText([MetricDate], [Format="yyyy-MM-dd", Culture="en-US"]))
+                & "|" & Text0(Record.FieldOrDefault(_, "SpendingPolicyId", null))
+                & "|" & Text0(Record.FieldOrDefault(_, "ServiceId", null)), type text),
+            Latest = Table.Buffer(Table.Group(Keyed, {"PersonId"}, {
+                {"__Row", each Record.RemoveFields(Table.Max(_, "__Key"), "__Key"), type record}})),
+            Index = (field as text) as record =>
+                let
+                    Matched = Table.SelectRows(Table.AddColumn(Latest, "__Match",
+                        each Fold(Record.FieldOrDefault([__Row], field, null)), type text), each [__Match] <> null),
+                    Grouped = Table.Group(Matched, {"__Match"}, {{"__Row", each Table.Max(_, "PersonId")[__Row], type record}})
+                in
+                    if Table.IsEmpty(Grouped) then [] else Record.FromList(Grouped[__Row], Grouped[__Match]),
+            ByEntra = Index("EntraId"),
+            ByUpn = Index("UserPrincipalName"),
+            ByPerson = Index("PersonId"),
+            Lookup = (index as record, key as nullable text) as nullable record =>
+                if key = null then null else Record.FieldOrDefault(index, key, null),
+            Blank = Record.FromList(List.Repeat({null}, List.Count(Columns)), Columns),
+            Label = (id as any) as text =>
+                let
+                    Folded = Fold(id),
+                    Compact = if Folded = null then null else Text.Remove(Folded, {" ", "-", "_", "."}),
+                    Spaced = if Folded = null then "" else Text.Replace(Text.Replace(Text.Trim(Text.From(id)), "_", " "), "-", " "),
+                    Words = Splitter.SplitTextByCharacterTransition({"a".."z"}, {"A".."Z"})(Spaced),
+                    Joined = Text.Combine(List.Select(List.Transform(Words, Text.Trim), each _ <> ""), " ")
+                in
+                    if Compact = null then "Other"
+                    else if Compact = "cowork" then "Cowork"
+                    else if Compact = "workiq" then "Work IQ API"
+                    else if Compact = "unattributed" then "Unattributed"
+                    else Text.Upper(Text.Start(Joined, 1)) & Text.Middle(Joined, 1),
+            Records = if LastWeek = null then {} else List.Buffer(List.Transform(Table.ToRecords(Weekly), (w) =>
+                let
+                    Match = List.First(List.RemoveNulls({
+                        Lookup(ByEntra, w[__User]), Lookup(ByUpn, Fold(w[Upn])),
+                        Lookup(ByPerson, w[__User]), Lookup(ByPerson, Fold(w[Upn]))}), null),
+                    Base = if Match = null then Blank else Record.SelectFields(Match, Columns, MissingField.UseNull),
+                    VivaUpn = Record.FieldOrDefault(Base, "UserPrincipalName", null),
+                    VivaEntra = Record.FieldOrDefault(Base, "EntraId", null),
+                    Values = Base & [
+                        PersonId = if Match = null then w[__User] else Match[PersonId],
+                        UserPrincipalName = if Fold(VivaUpn) <> null then VivaUpn else w[Upn],
+                        EntraId = if Fold(VivaEntra) <> null then VivaEntra else w[__User],
+                        ServiceId = w[ServiceId],
+                        ServiceName = Label(w[ServiceId]),
+                        MetricDate = w[__Week],
+                        SessionCount = w[SessionCount],
+                        CreditsUsed = w[CreditsUsed]
+                    ]
+                in
+                    Record.SelectFields(Values, Columns, MissingField.UseNull))),
+            ApiTable = Value.ReplaceType(Table.FromRecords(Records, Columns, MissingField.UseNull), Value.Type(Viva)),
+            Result = if LastWeek = null then Viva else Table.Combine({VivaKept, ApiTable})
+        in
+            Result,
     ServiceNameLabelled = Table.TransformColumns(
-        __VivaCreditMetricsUnlabelled,
+        __VivaCreditMetricsApiFirst,
         {{"ServiceName", each if _ = null or Text.Trim(Text.From(_)) = "" then "Other" else _, type text}}
     )
 in

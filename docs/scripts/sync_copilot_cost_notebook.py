@@ -13,6 +13,7 @@ CLIENT_ID = "00000000-0000-0000-0000-000000000000"
 KEY_VAULT_URL = "https://<your-vault>.vault.azure.net/"
 CLIENT_SECRET_NAME = "consumption-central-azure-client-secret"
 DAYS = 14  # Completed UTC days, from 1 to 366.
+USER_DETAIL_LIMIT = 5000  # Per-user service detail calls per run; 0 keeps user totals unattributed.
 '''
 
 IMPORTS = '''import base64
@@ -21,11 +22,11 @@ import math
 import time
 from datetime import date, datetime, timedelta, timezone
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 import requests
-from pyspark.sql.types import DateType, DoubleType, StringType, StructField, StructType
+from pyspark.sql.types import DateType, DoubleType, LongType, StringType, StructField, StructType
 
 class CollectionError(Exception):
     pass
@@ -36,6 +37,9 @@ RUN = '''for identifier in (TENANT_ID, CLIENT_ID):
         raise ValueError("Configure the tenant and application client IDs before running")
 if not isinstance(DAYS, int) or isinstance(DAYS, bool) or not 1 <= DAYS <= 366:
     raise ValueError("DAYS must be between 1 and 366")
+if (not isinstance(USER_DETAIL_LIMIT, int) or isinstance(USER_DETAIL_LIMIT, bool)
+        or not 0 <= USER_DETAIL_LIMIT <= 100000):
+    raise ValueError("USER_DETAIL_LIMIT must be between 0 and 100000")
 secret = notebookutils.credentials.getSecret(KEY_VAULT_URL, CLIENT_SECRET_NAME)
 response = requests.post(
     f"https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/token",
@@ -54,7 +58,7 @@ del secret, response
 now = datetime.now(timezone.utc)
 end = now.date()
 start = end - timedelta(days=DAYS)
-datasets = collect(GraphClient(token), start, end, now.isoformat())
+datasets = collect(GraphClient(token), start, end, now.isoformat(), USER_DETAIL_LIMIT)
 del token
 
 def schema(fields):
@@ -69,6 +73,10 @@ balance_schema = schema([("AsOfUTC", StringType()), ("BillingMethod", StringType
                          ("PurchasedQuantity", DoubleType()), ("ConsumedQuantity", DoubleType()),
                          ("RemainingQuantity", DoubleType()), ("Unit", StringType()),
                          ("LastModifiedDateTime", StringType())])
+user_schema = schema([("Date", DateType()), ("UserId", StringType()),
+                      ("UserPrincipalName", StringType()), ("ServiceId", StringType()),
+                      ("ConsumedQuantity", DoubleType()), ("SessionCount", LongType()),
+                      ("Unit", StringType())])
 
 def number(value):
     return None if value == "" else float(value)
@@ -80,14 +88,18 @@ funding = [(date.fromisoformat(r["Month"]), r["FundingClass"], number(r["Consume
 balances = [(r["AsOfUTC"], r["BillingMethod"], number(r["PurchasedQuantity"]),
              number(r["ConsumedQuantity"]), number(r["RemainingQuantity"]), r["Unit"],
              r["LastModifiedDateTime"]) for r in datasets[BALANCE_FILE][1]]
+users = [(date.fromisoformat(r["Date"]), r["UserId"], r["UserPrincipalName"] or None, r["ServiceId"],
+          number(r["ConsumedQuantity"]), None if r["SessionCount"] == "" else int(r["SessionCount"]),
+          r["Unit"]) for r in datasets[USER_FILE][1]]
 writes = [
     ("copilot_cost_service_daily", spark.createDataFrame(services, service_schema), "Date", start),
     ("copilot_cost_funding_monthly", spark.createDataFrame(funding, funding_schema), "Month", start.replace(day=1)),
     ("copilot_cost_balance", spark.createDataFrame(balances, balance_schema), None, None),
+    ("copilot_cost_user_service_daily", spark.createDataFrame(users, user_schema), "Date", start),
 ]
 
 # Check every existing table before the first write. Each table write is atomic, but the
-# three tables are not one transaction. If a write fails, stop refresh and rerun the notebook.
+# tables are not one transaction. If a write fails, stop refresh and rerun the notebook.
 for table, frame, column, cut in writes:
     if spark.catalog.tableExists(table):
         stored = {name.lower(): kind for name, kind in spark.table(table).dtypes}
@@ -106,7 +118,7 @@ for table, frame, column, cut in writes:
     else:
         frame.write.format("delta").mode("overwrite").option("mergeSchema", "true").saveAsTable(table)
     print(f"Updated {table}: {frame.count():,} rows")
-print("Service usage, funding usage and balance are separate credit views; do not add them together.")
+print("Service, funding, balance and user usage are separate credit views; do not add them together.")
 '''
 
 

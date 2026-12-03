@@ -95,30 +95,38 @@ See [task fields, empty states and editable value assumptions](../docs/COWORK-TA
 ## Optional Graph credit aggregates (beta)
 
 The standalone [`pull_copilot_cost_management.py`](pull_copilot_cost_management.py) collects
-service usage by completed UTC day, funding usage by calendar month, and the current tenant
-balance into three separate CSV files. These are overlapping credit views, not currency amounts
-or additive totals. Place them beneath `DataFolder` to load the template's separate
-**Copilot Credit Service**, **Copilot Credit Funding** and **Copilot Credit Balance** tables.
-Existing report visuals do not display these separate views. To inspect them in the app,
-choose all three CSVs along with the other files you want to view through **Change data**
+service and per-user usage by completed UTC day, funding usage by calendar month, and the current
+tenant balance into four separate CSV files. These are overlapping credit views, not currency
+amounts or additive totals. Place them beneath `DataFolder` to load the template's
+**Copilot Credit Service**, **Copilot Credit Funding**, **Copilot Credit Balance** and
+**Copilot Credit User Service** tables. Per-user usage (`CopilotCostUserServiceDaily.csv`)
+feeds the Cowork and Work IQ pages from its first completed Sunday–Saturday UTC week; the
+Viva Insights export becomes optional and supplies earlier weeks, policy limits and org
+attributes ([how the two combine](../docs/DATA-SOURCES.md#graph-copilot-credit-aggregates-beta)).
+The other three views are not shown on report pages. To inspect them in the app,
+choose those three CSVs along with the other files you want to view through **Change data**
 (the selection replaces the current dataset), then open **Cowork & Work IQ > Credit aggregates**.
 
 An administrator must grant the app Microsoft Graph **application**
 `CopilotCostManagement.Read.All` permission and consent. The API also checks application
-authorization; consent alone does not guarantee access. Sign in to Azure CLI as that app using
-an appropriate secure credential, then run:
+authorization; consent alone does not guarantee access. Optional **application**
+`User.Read.All` adds user principal names to per-user rows; without it they keep the Entra
+object ID. Sign in to Azure CLI as that app using an appropriate secure credential, then run:
 
 ```powershell
 python "1. Local CSV\pull_copilot_cost_management.py" "<output-folder>" --days 14
 ```
 
-Run this from the repository root. The optional `--days` range is 1–366. The collector retains
+Run this from the repository root. The optional `--days` range is 1–366. Per-user service
+detail takes one request per active user-day; `--user-details` caps those, and the user-name
+lookups, per run (default 5,000; `0` keeps every user-day under service **Unattributed**). The
+collector retains
 older daily and monthly history and replaces the balance snapshot. All API requests must
 succeed before publication starts, but the file replacements are not one transaction. If a
 run fails, do not refresh dependent consumers; inspect the error and rerun successfully. The
-collector and app-only authorization have been tenant-validated, and Desktop has loaded the
-resulting files. The service report was empty in that test; nonempty service ingestion remains
-unverified. Graph beta is not supported for production.
+collector and app-only authorization have been tenant-validated, including per-user detail, and
+Desktop has loaded the resulting files. The service report was empty in the first test, so
+nonempty service ingestion remains unverified. Graph beta is not supported for production.
 
 ## Next steps
 
