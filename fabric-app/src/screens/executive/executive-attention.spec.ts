@@ -35,7 +35,7 @@ function records(rows: readonly Row[], columnMetadata: ColumnMetadataMap): Summa
 
 const departments = records(departmentRows, executiveDepartments().columnMetadata);
 
-/** The demo tenant, as the four queries the rules read answer for it. */
+/** Combined query fixtures consumed by the attention rules. */
 const demo: AttentionInputs = {
     summary: summaryRows[0] as SummaryRow,
     dormancy: records(dormancyRows, licenseDormancy().columnMetadata),
@@ -50,7 +50,7 @@ function item(items: AttentionItem[], rule: AttentionItem["rule"]): AttentionIte
     return items.find((candidate) => candidate.rule === rule);
 }
 
-describe("attentionItems on the demo tenant", () => {
+describe("attentionItems with the query fixtures", () => {
     const items = attentionItems(demo);
 
     it("raises all four rules, the most seats, people or ratings first", () => {

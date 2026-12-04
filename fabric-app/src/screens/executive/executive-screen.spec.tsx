@@ -58,7 +58,7 @@ vi.mock("@/components/commercial-terms-provider", () => ({
     CommercialTermsProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
-/** Each query the page runs, answered with what the demo tenant's model returned for it. */
+/** Match each page query to its regression fixture. */
 function answer(query: string): Rows | undefined {
     const exact = new Map<string, Rows>([
         [licenseDormancy().query, dormancyRows],
