@@ -22,9 +22,11 @@
  * @property {Record<string, string>} [expressions]  Python expressions to assign as they are, e.g. `True`.
  * @property {{ id: string, name: string, workspaceId: string }} [lakehouse]
  * @property {import('../catalog.js').NotebookPatch[]} [patches]  Text changes to code cells.
+ * @property {{ kind: string, connectionId: string, artifactId: string, tenantId: string, clientId: string }} [bearer]
  */
 
 import { INSTALLER_TITLE } from '../product.js';
+import { applyNotebookBearer } from './notebook-bearer.js';
 
 export const MARKER = `Set by the ${INSTALLER_TITLE}`;
 
@@ -184,7 +186,7 @@ export function prepareNotebook(source, settings) {
     };
   }
 
-  return nb;
+  return settings.bearer ? applyNotebookBearer(nb, settings.bearer) : nb;
 }
 
 /**

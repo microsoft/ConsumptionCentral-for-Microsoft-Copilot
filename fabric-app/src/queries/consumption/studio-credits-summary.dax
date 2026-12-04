@@ -2,7 +2,7 @@ EVALUATE
 ROW(
     "Credits Consumed", [Studio Consumed Credits (Tenant)],
     "Active Users", [Billing Active Users],
-    "Agents With Credits", [Billing Agents with Credits],
+    "Agents With Credits", CALCULATE([Billing Agents with Credits], KEEPFILTERS('Credit Consumption (Agent)'[Product] = "Copilot Studio")),
     "Avg Credits Per User", [Studio Avg Credits per User],
     "Avg Agents Per User", [Avg Agents per User],
     "Total Cost", [Total Billable Cost],

@@ -1,0 +1,5 @@
+EVALUATE
+ROW(
+    "First Date", MIN(CreditsWeekly[MetricDate]),
+    "Last Date", MAX(CreditsWeekly[MetricDate])
+)

@@ -7,6 +7,7 @@
 
 import { NotFilteredHint } from "@/components/not-filtered-hint";
 import { ChartPanel, NoteCard } from "@/components/report-panels";
+import { QueryEmpty, QueryError, QueryLoading } from "@/components/query-states";
 import { studioAzureBilling, studioAzureDaily, type ConsumptionLens } from "@/queries/consumption";
 import { billedText, readAzureBilling, subscriptionText } from "./azure-billing";
 import { useConsumptionSummary, useConsumptionTable } from "./data";
@@ -18,19 +19,21 @@ const NO_STACK_LABELS = { disableStackedDataLabels: true };
 interface AzureBilledPanelProps {
     lens: ConsumptionLens;
     extra: readonly string[];
+    compareReports?: boolean;
 }
 
 /**
- * Copilot Studio and Cowork pay-as-you-go as Azure Cost Management billed it
- * to each billing policy's subscription. Left out entirely when the model has
- * no CopilotPaygSpend table or Azure billed nothing in the period.
+ * Copilot pay-as-you-go by explicit product attribution. Unknown product
+ * charges remain separate, and missing/error sources remain visible.
  */
-export function AzureBilledPanel({ lens, extra }: AzureBilledPanelProps) {
+export function AzureBilledPanel({ lens, extra, compareReports = false }: AzureBilledPanelProps) {
     const summary = useConsumptionSummary(studioAzureBilling(), extra);
     const source = studioAzureDaily(lens);
     const daily = useConsumptionTable(source, extra);
     const billing = readAzureBilling(summary);
-    if (!billing) return null;
+    if (summary.error !== undefined) return <QueryError message={summary.error} onRetry={summary.refetch} />;
+    if (!summary.loaded) return <QueryLoading />;
+    if (!billing) return <QueryEmpty title="No Azure PAYG billing source loaded" description="No Azure Cost Management rows are available for this period. This does not establish zero usage or zero charges." />;
 
     const cost = lens === "cost";
     // Several currencies are added up as billed, unconverted, so no share of their cost is given.
@@ -59,7 +62,12 @@ export function AzureBilledPanel({ lens, extra }: AzureBilledPanelProps) {
                     notes={[
                         { term: "Copilot Studio", text: billedText(billing, billing.studioCost, billing.studioCredits) },
                         { term: "Cowork", text: billedText(billing, billing.coworkCost, billing.coworkCredits) },
+                        { term: "Unattributed", text: billedText(billing, billing.unattributedCost, billing.unattributedCredits) },
                         { term: "Other Copilot meters", text: billing.otherCost ? billedText(billing, billing.otherCost) : undefined },
+                        {
+                            term: "Attribution",
+                            text: "Studio totals require an explicit Copilot Studio product. Blank or Unattributed product rows stay separate; the shared Copilot Credit meter does not identify Studio usage.",
+                        },
                         {
                             term: "Total",
                             text: billing.totalCost === undefined ? undefined : `${billedText(billing, billing.totalCost)} across ${subscriptionText(billing.subscriptions)}`,
@@ -70,7 +78,7 @@ export function AzureBilledPanel({ lens, extra }: AzureBilledPanelProps) {
                         },
                         {
                             term: "Versus the export",
-                            text: "The figures above price the export's credits at the app's rate. These are the charges Azure Cost Management recorded, so timing and rates can differ.",
+                            text: compareReports ? "Report-based estimates price the export's credits at the app's rate. These are the charges Azure Cost Management recorded, so timing and rates can differ." : undefined,
                         },
                     ]}
                 />

@@ -81,8 +81,9 @@ large file doubled credits look entirely plausible.
 ## Installer asset manifest
 
 [`installer-assets.json`](installer-assets.json) is the one list of what the Consumption Central
-installer deploys: the three templates, the Fabric notebooks and the [app](app/). The installer and
-its exe build read every path from it rather than hard-coding them, so **if you add, rename or move a
+installer deploys: the three templates, the Fabric notebooks, the [PAX/CSV app](app/) and the
+[model-backed Fabric app](fabric-app/). The installer reads these paths from the manifest rather than
+hard-coding them, so **if you add, rename or move a
 template or notebook, update the manifest in the same change.**
 [`test_installer_assets.py`](docs/scripts/test_installer_assets.py) runs in CI and fails until you do.
 
@@ -93,6 +94,10 @@ under `archive/` are not shipped and have no entry.
 |---|---|
 | `path` | The template, relative to the repo root |
 | `parameters` | The parameters the installer may set. Each must exist in the template; the template can have more. |
+
+**`app`** and **`fabricApp`**: each contains a `path` to its app project, relative to the repo root.
+`app` is the PAX/CSV app whose build ships in the installer payload. `fabricApp` is the model-backed
+app's separate source-checkout deployment project.
 
 **`notebooks`**: every `.ipynb` in `2. Fabric/notebooks`, in the order a pipeline should run them.
 

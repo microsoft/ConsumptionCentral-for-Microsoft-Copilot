@@ -1,7 +1,20 @@
 EVALUATE
+VAR _Lo = [Reporting Start]
+VAR _Hi = [Reporting End]
+VAR _HasSolution =
+    CALCULATE(COUNTROWS('AzureSolutionSpend'), REMOVEFILTERS('Date'), REMOVEFILTERS('Reporting Date')) > 0
+VAR _SolutionWindow =
+    FILTER(ALL('AzureSolutionSpend'[UsageDate]),
+        'AzureSolutionSpend'[UsageDate] >= _Lo && 'AzureSolutionSpend'[UsageDate] <= _Hi)
+VAR _SolutionCurrency =
+    CALCULATE(
+        CONCATENATEX(VALUES('AzureSolutionSpend'[Currency]), 'AzureSolutionSpend'[Currency], ", ", 'AzureSolutionSpend'[Currency], ASC),
+        REMOVEFILTERS('Date'), KEEPFILTERS(_SolutionWindow))
+RETURN
 ROW(
     "Reporting Window", [Reporting Window],
     "Reporting Caveat", [Reporting Caveat],
     "Rates In Use", [Rates In Use],
-    "Azure Currency", CONCATENATEX(VALUES('AzureAiSpend'[Currency]), 'AzureAiSpend'[Currency], ", ")
+    "Azure Currency", IF(_HasSolution, _SolutionCurrency,
+        CONCATENATEX(VALUES('AzureAiSpend'[Currency]), 'AzureAiSpend'[Currency], ", "))
 )

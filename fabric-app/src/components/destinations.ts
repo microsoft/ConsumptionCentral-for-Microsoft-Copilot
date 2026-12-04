@@ -24,6 +24,7 @@ import {
 import { isConnectionConfigured, type ModelReferences } from "@/lib/connections";
 import type { FilterKey } from "@/lib/filters";
 import { isAbsent, type SourceAvailability } from "@/lib/optional-sources";
+import { runtimeConfig, type RuntimeFeatures } from "@/lib/runtime-config";
 import { connection, consumptionConnection } from "@/queries/shared";
 
 /**
@@ -265,9 +266,12 @@ export const products = [
 export type Product = (typeof products)[number];
 export type ProductId = Product["id"];
 
-export type Destination = (typeof destinations)[number];
+type DestinationDefinition = (typeof destinations)[number];
+export type Stage = DestinationDefinition["stages"][number];
+export type Destination = DestinationDefinition extends infer D
+    ? D extends { stages: unknown } ? Omit<D, "stages"> & { readonly stages: readonly Stage[] } : never
+    : never;
 export type DestinationId = Destination["id"];
-export type Stage = Destination["stages"][number];
 export type StageId = Stage["id"];
 
 /** A destination is reachable once any of its stages is built. */
@@ -289,12 +293,22 @@ export function isPackable(destination: Destination): boolean {
  * Every destination except those reading a model `fabric.yaml` doesn't set
  * up, and, once `sources` has been checked, those whose source has no data.
  */
-export function availableDestinations(models: ModelReferences, sources?: SourceAvailability): Destination[] {
+export function availableDestinations(models: ModelReferences, sources?: SourceAvailability, features = runtimeConfig().features): Destination[] {
     return destinations.filter(
         (destination) =>
             (!("connection" in destination) || isConnectionConfigured(models, destination.connection)) &&
             (!sources || !("source" in destination) || !isAbsent(sources, destination.source)),
-    );
+    ).map((destination) => destination.id !== "consumption" ? destination : ({
+        ...destination,
+        stages: destination.stages.filter((stage) => consumptionStageEnabled(stage.id, features)),
+    } as Destination));
+}
+
+/** Optional source tabs require an explicit install choice, never merely old rows. */
+export function consumptionStageEnabled(stage: StageId, features?: RuntimeFeatures): boolean {
+    if (stage === "studio-credits") return features?.studioReports === true || features?.studioCredits === true || features?.azure === true;
+    if (stage === "azure-spend") return features?.azure === true;
+    return true;
 }
 
 /** The product a destination belongs to. */

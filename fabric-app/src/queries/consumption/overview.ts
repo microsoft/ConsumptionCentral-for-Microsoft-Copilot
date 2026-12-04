@@ -10,9 +10,13 @@ import type { VisualizationSpec } from "@microsoft/fabric-visuals";
 import type { ColumnMetadataMap } from "@/lib/to-data-table";
 import { consumptionConnection as connection, FORMAT_CREDITS, FORMAT_MONEY, FORMAT_WHOLE } from "../shared";
 import byProductQuery from "./consumption-by-product.dax?raw";
+import coreByProductQuery from "./consumption-by-product-core.dax?raw";
 import datesQuery from "./consumption-dates.dax?raw";
+import coreDatesQuery from "./consumption-dates-core.dax?raw";
 import notesQuery from "./consumption-notes.dax?raw";
+import coreNotesQuery from "./consumption-notes-core.dax?raw";
 import sourcesQuery from "./consumption-sources.dax?raw";
+import coreSourcesQuery from "./consumption-sources-core.dax?raw";
 import productCostSpec from "./product-cost.json";
 
 const datesColumns: ColumnMetadataMap = {
@@ -21,8 +25,8 @@ const datesColumns: ColumnMetadataMap = {
 };
 
 /** The span of the report's shared date table, which bounds the date presets. */
-export function consumptionDates() {
-    return { connection, filters: CONSUMPTION_METADATA, query: datesQuery, columnMetadata: datesColumns };
+export function consumptionDates(studioReports = true, azure = true) {
+    return { connection, filters: CONSUMPTION_METADATA, query: studioReports || azure ? datesQuery : coreDatesQuery, columnMetadata: datesColumns };
 }
 
 const byProductColumns: ColumnMetadataMap = {
@@ -40,11 +44,16 @@ const byProductColumns: ColumnMetadataMap = {
  * window its source covers. GitHub Copilot is left out, as it is on this
  * app's Consumption page.
  */
-export function consumptionByProduct() {
+export function consumptionByProduct(studioReports = true, azure = true) {
+    const base = azure ? byProductQuery : coreByProductQuery;
+    const query = studioReports ? base : base.replace(
+        azure ? "'Reporting Product'[Product] <> \"GitHub Copilot\"" : "'Reporting Product'[Product] IN {\"Cowork / Work IQ\", \"Copilot Studio\"}",
+        azure ? "'Reporting Product'[Product] IN {\"Cowork / Work IQ\", \"Azure AI Foundry\"}" : "'Reporting Product'[Product] = \"Cowork / Work IQ\"",
+    );
     return {
         connection,
         filters: CONSUMPTION_REPORTING,
-        query: byProductQuery,
+        query,
         columnMetadata: byProductColumns,
         vegaLiteSpec: productCostSpec as VisualizationSpec,
     };
@@ -58,8 +67,12 @@ const notesColumns: ColumnMetadataMap = {
 };
 
 /** The report's side cards: the date window, its caveat and the credit rates in use. */
-export function consumptionNotes() {
-    return { connection, filters: CONSUMPTION_REPORTING, query: notesQuery, columnMetadata: notesColumns };
+export function consumptionNotes(azure = true, studioReports = true) {
+    const base = azure ? notesQuery : coreNotesQuery;
+    const query = studioReports ? base : base
+        .replace('"Rates In Use", [Rates In Use]', '"Rates In Use", BLANK()')
+        .replace('"Reporting Caveat", [Reporting Caveat]', '"Reporting Caveat", BLANK()');
+    return { connection, filters: CONSUMPTION_REPORTING, query, columnMetadata: notesColumns };
 }
 
 const sourcesColumns: ColumnMetadataMap = {
@@ -69,8 +82,13 @@ const sourcesColumns: ColumnMetadataMap = {
 };
 
 /** How many rows each product's source holds, before any slicer. */
-export function consumptionSources() {
-    return { connection, filters: CONSUMPTION_METADATA, query: sourcesQuery, columnMetadata: sourcesColumns };
+export function consumptionSources(studioReports = true, azure = true) {
+    const base = studioReports ? sourcesQuery : coreSourcesQuery;
+    const query = azure ? base : base.replace(
+        /COUNTROWS\('AzureSolutionSpend'\)\s*\+\s*COUNTROWS\('AzureAiSpend'\)/,
+        "BLANK()",
+    );
+    return { connection, filters: CONSUMPTION_METADATA, query, columnMetadata: sourcesColumns };
 }
 
 /** Whether any product's source holds a row; the model answers BLANK for an empty table. */

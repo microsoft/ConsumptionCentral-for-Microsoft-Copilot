@@ -1,0 +1,9 @@
+EVALUATE
+CALCULATETABLE(
+    ROW(
+        "Dated Rows", CALCULATE(COUNTROWS('Credit Consumption (Agent)'), NOT ISBLANK('Credit Consumption (Agent)'[Usage_Date])),
+        "First Date", MIN('Credit Consumption (Agent)'[Usage_Date]),
+        "Last Date", MAX('Credit Consumption (Agent)'[Usage_Date])
+    ),
+    KEEPFILTERS('Credit Consumption (Agent)'[Product] = "Copilot Studio")
+)

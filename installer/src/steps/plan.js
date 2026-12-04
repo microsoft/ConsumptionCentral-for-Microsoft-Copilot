@@ -163,7 +163,10 @@ export async function preflight(ctx) {
   } catch (err) {
     if (!(err instanceof HttpError)) throw err;
   }
-  if (!subscriptions.length && secretWanted(ctx.config.dataSources) && !ctx.config.keyVault.uri && secretMode(ctx.config) !== 'notebook') {
+  if (!subscriptions.length && secretWanted(ctx.config.dataSources) && !ctx.config.keyVault.uri && !['notebook', 'fabric-connection'].includes(secretMode(ctx.config))) {
+    if (ctx.config.apiOnly) {
+      throw new Error('API-only installs require secure credential storage. Configure an accessible existing Key Vault or an approved Azure subscription for one; the installer will not fall back to inline notebook secrets.');
+    }
     const kept = keptSecrets(ctx.config);
     const what = listJoin(kept);
     if (ctx.useKeyVault) {
@@ -358,6 +361,9 @@ export async function planCommercialTerms(ctx, pre) {
  */
 export async function plan(ctx, pre, section) {
   const { ui, config, api } = ctx;
+  if (config.apiOnly && secretMode(config) === 'notebook') {
+    throw new Error('API-only installs require secure credential storage; configure Key Vault instead of inline notebook secrets.');
+  }
   const advanced = () => !!section || asksAdvanced(ctx);
   const editing = (/** @type {string} */ id) => !section || section === id;
 
@@ -497,7 +503,13 @@ export async function plan(ctx, pre, section) {
       const many = kept.length > 1;
       const them = many ? 'them' : 'it';
       ui.heading(`Key Vault for ${what}`);
-      if (config.keyVault.uri) {
+      if (secretMode(config) === 'fabric-connection') {
+        if (!config.notebookConnection?.probeNotebookId || !config.notebookConnection.localConnectionId) {
+          throw new Error('Fabric bearer mode needs a bound credential-store notebook and its notebook-local Graph connection ID.');
+        }
+        ui.ok('Using Fabric-managed bearer credentials; notebook source contains connection references, not secrets.');
+        askSecret = false;
+      } else if (config.keyVault.uri) {
         ui.ok(`Using ${config.keyVault.name} (${config.keyVault.uri})`);
       } else if (secretMode(config) === 'notebook' && !ctx.secretInNotebook && !ui.yes) {
         const keep = await ui.select(
@@ -702,7 +714,7 @@ const NO_VAULT_DESCRIPTION = 'Nothing in Azure. Anyone with a role in the worksp
 export function defaultsToNoVault(ctx) {
   const { config } = ctx;
   const kv = config.keyVault;
-  if (ctx.useKeyVault || flowIdentity(config) === 'app') return false;
+  if (config.apiOnly || ctx.useKeyVault || flowIdentity(config) === 'app') return false;
   return !kv.uri && !kv.mode && !kv.name && !kv.id && !kv.subscriptionId;
 }
 
@@ -762,6 +774,7 @@ async function askResourceGroup(ctx, subscriptionId, askFirst = asksAdvanced(ctx
  */
 async function confirmNotebookMode(ctx, byDefault = false) {
   const { ui, config } = ctx;
+  if (config.apiOnly) throw new Error('API-only installs require secure credential storage; inline notebook secrets are not supported.');
   const kept = keptSecrets(config);
   const what = listJoin(kept);
   const forNotebooks = appWanted(config.dataSources);
@@ -1015,7 +1028,7 @@ export function planCosts(config) {
   const costs = [];
   costs.push({ what: 'Fabric capacity', detail: 'Runs the notebooks, pipeline and reports. Billed by capacity size; a trial capacity is free while it lasts.', url: PRICING.fabric });
   if (flowsWanted(config).length) costs.push({ what: 'Power Automate Premium', detail: 'A licence for whoever signs in to the flows.', url: PRICING.powerAutomate });
-  if (secretWanted(config.dataSources) && secretMode(config) !== 'notebook') {
+  if (secretWanted(config.dataSources) && !['notebook', 'fabric-connection'].includes(secretMode(config))) {
     costs.push({ what: 'Azure Key Vault', detail: `Holds ${listJoin(keptSecrets(config))}. Billed to your Azure subscription.`, url: PRICING.keyVault });
   }
   return costs;
@@ -1044,7 +1057,7 @@ export function planReview(ctx, pre) {
   const them = kept.length > 1 ? 'them' : 'it';
 
   const mode = secretMode(config);
-  const vault = secretWanted(ds) && mode !== 'notebook';
+  const vault = secretWanted(ds) && !['notebook', 'fabric-connection'].includes(mode);
   /** @type {ReviewItem[]} */
   const creates = [];
   if (appNeeded(config)) {
@@ -1058,7 +1071,9 @@ export function planReview(ctx, pre) {
           ? 'An admin registers it from the admin pack and sends you its client ID.'
           : !forNotebooks
             ? `${yours}Signs in for the semantic model's connection only, with a client secret only the connection holds. No Graph permissions.`
-            : mode === 'notebook'
+            : mode === 'fabric-connection'
+              ? 'Fabric holds the credential. Notebooks retrieve audience-specific tokens using a bound credential-store notebook; no secret is written into source.'
+              : mode === 'notebook'
               ? config.app.existing
                 ? 'Yours. A client secret you paste is written into the notebooks; no Key Vault.'
                 : `Its client secret is written into the notebooks, lasts ${notebookSecretDays(config)} days and is replaced on each install, repair or update. No Key Vault.`
@@ -1128,7 +1143,7 @@ export function planReview(ctx, pre) {
     creates.push({ kind: 'Semantic model', name: sm.name, isNew: !sm.id, ...(sm.id ? { detail: MODEL_UPDATE_NOTE } : {}) });
     creates.push({
       kind: 'Connection',
-      name: sm.connectionName ?? (f.workspaceId ? connectionName(f.workspaceId) : `${PRODUCT_NAME} SQL connection`),
+      name: sm.connectionName ?? (f.workspaceId ? connectionName(f.workspaceId, config.apiOnly ? sm.database ?? f.lakehouseName : undefined) : `${PRODUCT_NAME} SQL connection`),
       isNew: !sm.connectionId,
       detail: forNotebooks
         ? 'Lets the model read the Lakehouse, with a second client secret that only the connection holds.'
@@ -1136,6 +1151,13 @@ export function planReview(ctx, pre) {
     });
     for (const w of reportsWanted(ctx)) {
       creates.push({ kind: 'Report', name: w.model.report?.name ?? w.name, isNew: !w.model.report?.id, detail: `From its Power BI template, reading ${w.model.name}.` });
+    }
+    if (config.apiOnly) {
+      creates.push({
+        kind: 'Model-backed app', name: config.fabricApp?.name ?? sm.name,
+        isNew: !config.fabricApp?.id,
+        detail: 'Published only after API data checks pass. Requires separate authenticated app-publishing access; uses only this install record\'s app ID.',
+      });
     }
   }
   const access = sm.enabled ? accessReview(config, `Semantic model ${sm.name} in workspace ${f.workspaceName ?? f.workspaceId}`) : { creates: [], grants: [] };
@@ -1244,7 +1266,8 @@ export async function confirmPlan(ctx, pre) {
     if (kvMode === 'notebook') {
       const days = appWanted(ds) ? `; the client secret lasts ${notebookSecretDays(config)} days` : '';
       ui.info(`Secrets:     ${listJoin(kept)} in the notebooks ${c.dim(`(no Key Vault: anyone with a role in the workspace can read ${kept.length > 1 ? 'them' : 'it'}${days})`)}`);
-    } else if (kvMode === 'keyvault-admin') ui.info(`Key Vault:   ${config.keyVault.name} ${c.dim(`(a vault admin adds ${listJoin(kept)})`)}`);
+    } else if (kvMode === 'fabric-connection') ui.info('Credentials: Fabric-managed Graph/ARM bearer connections; no secrets in notebook source.');
+    else if (kvMode === 'keyvault-admin') ui.info(`Key Vault:   ${config.keyVault.name} ${c.dim(`(a vault admin adds ${listJoin(kept)})`)}`);
     else ui.info(`Key Vault:   ${config.keyVault.name} ${config.keyVault.existing || config.keyVault.uri ? '' : c.dim(`(new, ${config.keyVault.rbac ? 'Azure RBAC' : 'access policies'})`)}`.trimEnd());
   }
   ui.info(`Schedule:    ${config.schedule.frequency === 'weekly' ? `${config.schedule.weekday}s` : 'Daily'} at ${config.schedule.time} ${config.schedule.timeZone}`);

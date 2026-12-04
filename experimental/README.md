@@ -20,7 +20,7 @@ lost before the template ever sees it.
 
 ## Status
 
-Tested against a live tenant on 2026-09-24, re-confirmed 2026-09-28.
+Endpoint coverage and authentication constraints:
 
 | Endpoint | Result |
 |---|---|
@@ -79,7 +79,7 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 `200` means the tenant, the account and the API are all healthy, and any 403
 you see on `/resources` is the scope/client issue above rather than anything
-you have misconfigured. Verified 2026-09-28.
+you have misconfigured.
 
 The flows that use that connection are in the
 [Power Automate + Dataverse](../archive/4.%20Power%20Automate%20%2B%20Dataverse/README.md) route,
@@ -112,8 +112,6 @@ Worth recording, because each of these looks like the obvious answer:
   refusing.
 - **Not a missing parameter.** The request matched a known-working
   implementation character for character, `includeFields` included.
-- **Not the empty tenant.** The demo tenant reported `consumed.value = 0`,
-  which looked like a plausible cause at the time. It was not the cause.
 
 ## The response contract
 

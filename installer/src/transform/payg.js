@@ -17,8 +17,8 @@ export const PAYG_COLUMNS = /** @type {{ name: string, kind: PaygColumnKind, des
   { name: 'UsageDate', kind: 'date' },
   { name: 'SubscriptionId', kind: 'text', description: 'The Azure subscription a Power Platform billing policy charges.' },
   { name: 'Meter', kind: 'text' },
-  { name: 'ServiceTag', kind: 'text', description: 'The serviceName tag Azure puts on the charge: cowork for Cowork, empty for Copilot Studio.' },
-  { name: 'Product', kind: 'text', description: 'Copilot Studio or Cowork, from ServiceTag. Any other tag value is kept as it is.' },
+  { name: 'ServiceTag', kind: 'text', description: 'The serviceName tag Azure puts on the charge. An empty tag does not identify a product.' },
+  { name: 'Product', kind: 'text', description: 'The product identified by ServiceTag. Untagged charges stay Unattributed; other tag values are preserved.' },
   { name: 'Cost', kind: 'cost', description: 'Billed cost in Currency. No currency conversion is done.' },
   {
     name: 'UsageQuantity',
@@ -100,4 +100,38 @@ export function addCopilotPaygSpend(model) {
     toTable: RELATIONSHIP.toTable,
     toColumn: RELATIONSHIP.toColumn,
   });
+}
+
+/** @param {import('./model.js').ModelBim['model']} model */
+export function fixStudioPaygAttribution(model) {
+  const table = model.tables.find((t) => t.name === 'AzureAiSpend');
+  if (!table) return;
+  for (const [name, column] of [
+    ['Studio PAYG Billed (Azure)', 'Cost'],
+    ['Studio PAYG Credits (Azure)', 'UsageQuantity'],
+  ]) {
+    const measure = table.measures?.find((/** @type {any} */ m) => m.name === name);
+    if (!measure) continue;
+    const credits = column === 'UsageQuantity';
+    measure.expression = [
+      'VAR Lo = [Studio Period Start]',
+      "VAR Hi = CALCULATE(MAX('Credit Consumption (Tenant)'[Usage_Date]), REMOVEFILTERS('Credit Consumption (Tenant)'[Usage_Date]))",
+      'VAR StudioRows =',
+      "    CALCULATETABLE('CopilotPaygSpend', REMOVEFILTERS('Date'),",
+      "        KEEPFILTERS('CopilotPaygSpend'[Product] = \"Copilot Studio\"),",
+      "        KEEPFILTERS('CopilotPaygSpend'[ServiceTag] = \"copilot studio\"),",
+      ...(credits ? ['        KEEPFILTERS(\'CopilotPaygSpend\'[Meter] = "Pay As You Go Copilot Credit"),'] : []),
+      "        KEEPFILTERS(FILTER(ALL('CopilotPaygSpend'[UsageDate]), 'CopilotPaygSpend'[UsageDate] >= Lo && 'CopilotPaygSpend'[UsageDate] <= Hi)))",
+      ...(credits ? [] : [
+        "VAR Currencies = COUNTROWS(SUMMARIZE(StudioRows, 'CopilotPaygSpend'[Currency]))",
+        "VAR CurrencyCode = MAXX(StudioRows, 'CopilotPaygSpend'[Currency])",
+      ]),
+      'RETURN',
+      credits
+        ? `SUMX(StudioRows, 'CopilotPaygSpend'[${column}])`
+        : `IF(Currencies = 1 && LEN(TRIM(CurrencyCode)) = 3, SUMX(StudioRows, 'CopilotPaygSpend'[${column}]))`,
+    ].join('\n');
+  }
+  const rate = table.measures?.find((/** @type {any} */ m) => m.name === 'Studio Rate Implied by Azure');
+  if (rate) rate.expression = 'DIVIDE(CALCULATE([Studio PAYG Billed (Azure)], KEEPFILTERS(\'CopilotPaygSpend\'[Meter] = "Pay As You Go Copilot Credit")), [Studio PAYG Credits (Azure)])';
 }

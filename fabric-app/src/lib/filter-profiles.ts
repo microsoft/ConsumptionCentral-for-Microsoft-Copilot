@@ -293,6 +293,20 @@ export const CONSUMPTION_STUDIO_AGENT: FilterProfile = {
     agentNames: agentBridge,
 };
 
+/** Native feature reports name resources; a blank resource type is not proof of an agent identity. */
+export const CONSUMPTION_STUDIO_RESOURCE: FilterProfile = {
+    ...CONSUMPTION_STUDIO_AGENT,
+    dateRange: notApplied("this model's resource snapshot has no usable usage date."),
+    organizations: notApplied("Studio resource reports do not identify the people using each resource."),
+    agentNames: notApplied("Studio feature reports identify resources, not verified agents."),
+};
+
+/** Reports-mode resource facts relate Usage_Date to Date; legacy snapshots do not. */
+export const CONSUMPTION_STUDIO_DATED_RESOURCE: FilterProfile = {
+    ...CONSUMPTION_STUDIO_RESOURCE,
+    dateRange: ownDates("Studio resource reports", (range) => dateBetween("'Date'[Date]", range.from, range.to)),
+};
+
 /** Copilot Studio credits per person and agent, which the export doesn't date. */
 export const CONSUMPTION_STUDIO_PEOPLE: FilterProfile = {
     dateRange: notApplied("Copilot Studio's per-person credits aren't dated in the export."),

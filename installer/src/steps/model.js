@@ -20,8 +20,8 @@ import { addTrackedSecret, adoptAttempts, promoteSecret, removeRetired, settleFa
 /** Name of the app secret that only the model's connection holds. */
 export const CONNECTION_SECRET_NAME = `${PRODUCT_NAME} semantic model connection`;
 
-/** @param {string} workspaceId */
-export const connectionName = (workspaceId) => `${PRODUCT_NAME} SQL ${workspaceId.slice(0, 8)}`;
+/** @param {string} workspaceId @param {string} [database] */
+export const connectionName = (workspaceId, database) => `${PRODUCT_NAME} SQL ${workspaceId.slice(0, 8)}${database ? ` ${database}` : ''}`;
 
 /** @param {string} workspaceId @param {string} modelId */
 export const modelSettingsUrl = (workspaceId, modelId) => `https://app.powerbi.com/groups/${workspaceId}/settings/datasets/${modelId}`;
@@ -256,7 +256,7 @@ export async function ensureSemanticModel(ctx, opts = {}) {
   const { server, database } = await waitForSqlEndpoint(ctx);
   await deployModel(ctx, sm, {
     signature: modelSignature(server, database),
-    definition: () => semanticModelDefinition(buildModel(loadTemplateModel(sources.modelFile), { server, database, prices: priceParameters(config.prices) }), PBISM),
+    definition: () => semanticModelDefinition(buildModel(loadTemplateModel(sources.modelFile), { server, database, prices: priceParameters(config.prices), studioReports: config.dataSources?.studioCredits === 'reports' }), PBISM),
     force: opts.force,
   });
   Object.assign(sm, { server, database });
@@ -371,6 +371,27 @@ export async function ensureModelConnection(ctx) {
   const sm = config.semanticModel;
   const ws = /** @type {string} */ (config.fabric.workspaceId);
   const objectId = config.app.objectId;
+  const expectedPath = datasourcePath(/** @type {string} */ (sm.server), /** @type {string} */ (sm.database)).toLowerCase();
+  /** @param {any} connection */
+  const checkTarget = (connection) => {
+    if (config.apiOnly && connection.connectionDetails?.path?.toLowerCase() !== expectedPath) {
+      throw new Error(`The connection "${connection.displayName}" does not match this Lakehouse. It was left unchanged.`);
+    }
+  };
+  if (sm.connectionAuth === 'user-oauth') {
+    if (!sm.connectionId) {
+      throw new Error(`Sign in to a new SQL connection for database "${sm.database}" in Gateway and cloud connections at ${modelSettingsUrl(ws, /** @type {string} */ (sm.id))}, then record its connectionId. No app secret was created.`);
+    }
+    const connection = await api.fabric.getConnection(sm.connectionId);
+    if (connection.connectionDetails?.type !== 'SQL' ||
+        connection.connectionDetails?.path?.toLowerCase() !== expectedPath ||
+        connection.credentialDetails?.credentialType !== 'OAuth2') {
+      throw new Error('The recorded user OAuth connection is not an SQL OAuth2 connection for this Lakehouse. It was left unchanged.');
+    }
+    sm.connectionName = connection.displayName;
+    if (!sm.bound) await bindModel(ctx, sm);
+    return;
+  }
   await ensureViewer(ctx);
   await removeRetired(ctx, sm, objectId);
   await adoptAttempts(ctx, sm, objectId, CONNECTION_SECRET_NAME);
@@ -382,6 +403,7 @@ export async function ensureModelConnection(ctx) {
     delete sm.connectionId;
     sm.bound = false;
   }
+  if (conn) checkTarget(conn);
   if (conn && sm.pendingSecretKeyIds?.length) {
     // A stopped run may have given the connection a secret the record doesn't have as current.
     // A new one makes it certain which the connection holds; then the others are removed.
@@ -389,11 +411,12 @@ export async function ensureModelConnection(ctx) {
     await rotateModelSecret(ctx);
   }
   if (!conn) {
-    const name = connectionName(ws);
+    const name = connectionName(ws, config.apiOnly ? sm.database : undefined);
+    let existing = (await api.fabric.listConnections()).find((c) => c.displayName === name);
+    if (existing) checkTarget(existing);
     const secret = await connectionSecret(ctx);
     const credentials = credentialsFor(ctx, secret.value);
     try {
-      let existing = (await api.fabric.listConnections()).find((c) => c.displayName === name);
       if (!existing) {
         const body = sqlConnectionBody({ displayName: name, server: /** @type {string} */ (sm.server), database: /** @type {string} */ (sm.database), ...credentials });
         try {
@@ -405,6 +428,7 @@ export async function ensureModelConnection(ctx) {
         }
       }
       if (existing) {
+        checkTarget(existing);
         await api.fabric.updateConnection(existing.id, { connectivityType: 'ShareableCloud', credentialDetails: servicePrincipalCredentials(credentials) });
         conn = existing;
         ui.ok(`Updated the connection "${name}" to sign in as ${config.app.displayName ?? 'the app'}`);
@@ -717,8 +741,9 @@ export async function verifyModel(ctx) {
 
 /**
  * @typedef {object} DataCheck  One source the data check counts.
- * @property {import('../uploads.js').DataSourceId} source
+ * @property {string} source
  * @property {string} table  The model table it lands in.
+ * @property {string} [label]
  * @property {string} [date]  The column whose first and last values it shows.
  * @property {string} [filled]  The column it counts filled-in values of.
  */
@@ -736,6 +761,14 @@ export const DATA_CHECK_TABLES = [
   { source: 'azureAi', table: 'AzureAiSpend', date: 'UsageDate' },
   { source: 'orgData', table: 'Org', filled: 'Department' },
   { source: 'costManagement', table: 'Copilot Credit Service', date: 'Date' },
+];
+
+/** Separate overlapping Graph views must each reach the model; a service total is not proof of per-user coverage. */
+export const API_DETAIL_CHECKS = [
+  { source: 'costManagementUsers', table: 'Copilot Credit User Service', label: 'Graph per-user service credits' },
+  { source: 'costManagementFunding', table: 'Copilot Credit Funding', label: 'Graph monthly funding' },
+  { source: 'costManagementBalance', table: 'Copilot Credit Balance', label: 'Graph tenant balance' },
+  { source: 'coworkApiCredits', table: 'CreditsWeekly', label: 'Graph-backed Cowork and Work IQ completed weeks' },
 ];
 
 /** @param {string} table @param {string} [column] */
@@ -758,6 +791,7 @@ export function dataCheckQuery(checks) {
 /**
  * @typedef {object} TableCount
  * @property {string} table
+ * @property {string} [label]
  * @property {number} rows
  * @property {string | null} [from]  yyyy-mm-dd, or null when the table is empty.
  * @property {string | null} [to]
@@ -773,7 +807,11 @@ export function dataCheckQuery(checks) {
 export async function countModelRows(ctx) {
   const { ui, config, api } = ctx;
   const sm = config.semanticModel;
-  const checks = DATA_CHECK_TABLES.filter((c) => config.dataSources?.[c.source] && config.dataSources[c.source] !== 'skip');
+  const checks = DATA_CHECK_TABLES.filter((c) => {
+    const mode = config.dataSources?.[/** @type {import('../uploads.js').DataSourceId} */ (c.source)];
+    return mode && mode !== 'skip';
+  });
+  if (config.apiOnly && config.dataSources.costManagement === 'api') checks.push(...API_DETAIL_CHECKS);
   if (!sm.enabled || !sm.id || !sm.bound || !checks.length) return { skipped: true };
   /** @type {any} */
   let res;
@@ -796,6 +834,7 @@ export async function countModelRows(ctx) {
   for (const c of checks) {
     /** @type {TableCount} */
     const t = { table: c.table, rows: Number(row[`[${c.source}]`] ?? 0) };
+    if (c.label) t.label = c.label;
     if (c.date) Object.assign(t, { from: day(row[`[${c.source}From]`]), to: day(row[`[${c.source}To]`]) });
     if (c.filled) t.filled = Number(row[`[${c.source}Filled]`] ?? 0);
     tables[c.source] = t;
@@ -808,6 +847,9 @@ export async function countModelRows(ctx) {
  * @param {Ctx} ctx
  */
 export async function rotateModelSecret(ctx) {
+  if (ctx.config.semanticModel.connectionAuth === 'user-oauth') {
+    throw new Error('This model uses user OAuth. Sign in again through its cloud connection; no app secret will be created or rotated.');
+  }
   const { ui, config, api } = ctx;
   const sm = config.semanticModel;
   const objectId = config.app.objectId;

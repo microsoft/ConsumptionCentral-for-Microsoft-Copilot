@@ -9,6 +9,7 @@ import { notebookSettings } from '../src/steps/notebook-settings.js';
 import { buildModel, datasourcePath, decodeText, loadTemplateModel, mNumber, mNumberParameter, mParameter, mString, readTemplateModel, setMNumberParameter, setMParameter } from '../src/transform/model.js';
 import { prepareNotebook } from '../src/transform/notebook.js';
 import { PAYG_TABLE } from '../src/transform/payg.js';
+import { STUDIO_SNAPSHOT_COLUMNS, STUDIO_SNAPSHOT_TABLE } from '../src/transform/studio-snapshot.js';
 import { buildPipeline, findActivity, REFRESH_ACTIVITY, REFRESH_TIMING, STATUS_ACTIVITY } from '../src/transform/pipeline.js';
 import { listZip, readZipEntry } from '../src/transform/zip.js';
 import { defaultDataSources } from '../src/uploads.js';
@@ -57,6 +58,51 @@ function makeZip(files) {
 const MODEL_FILE = /** @type {string} */ (realSources().modelFile);
 const template = loadTemplateModel(MODEL_FILE);
 const settings = { server: 'abc.datawarehouse.fabric.microsoft.com', database: 'ConsumptionCentral' };
+
+test('Studio Azure measures use explicit product tags rather than the shared billing service', () => {
+  const model = buildModel(template, settings).model;
+  const original = template.model.tables.find((t) => t.name === 'AzureAiSpend');
+  const table = model.tables.find((t) => t.name === 'AzureAiSpend');
+  for (const name of ['Studio PAYG Billed (Azure)', 'Studio PAYG Credits (Azure)']) {
+    const before = original.measures.find((m) => m.name === name);
+    const after = table.measures.find((m) => m.name === name);
+    assert.deepEqual({ ...after, expression: before.expression }, before, 'preserves measure identity and formatting');
+    assert.match(after.expression, /'CopilotPaygSpend'\[ServiceTag\] = "copilot studio"/);
+    assert.doesNotMatch(after.expression, /'AzureAiSpend'\[Cost\]|'AzureAiSpend'\[UsageQuantity\]/);
+  }
+  assert.match(table.measures.find((m) => m.name === 'Studio PAYG Credits (Azure)').expression, /\[Meter\] = "Pay As You Go Copilot Credit"/);
+  assert.match(table.measures.find((m) => m.name === 'Studio PAYG Billed (Azure)').expression, /Currencies = 1/);
+  assert.deepEqual(table.measures.find((m) => m.name === 'Foundry Cost'), original.measures.find((m) => m.name === 'Foundry Cost'));
+});
+
+test('Studio reports retain current daily detail across month boundaries without changing CSV snapshots', () => {
+  const model = buildModel(template, { ...settings, studioReports: true }).model;
+  const table = model.tables.find((t) => t.name === 'Credit Consumption (Agent)');
+  const expression = table.partitions[0].source.expression.join('\n');
+  assert.match(expression, /GetTable\("studio_report_agent_daily"\)/);
+  assert.match(expression, /Table.Distinct\(Table.SelectColumns\(Daily, \{"usage_date", "source_file"\}\)\)/);
+  assert.match(expression, /JoinKind.Inner/);
+  assert.doesNotMatch(expression, /LatestSnapshot|snapshot_month/);
+  assert.ok(table.columns.some((c) => c.name === 'Usage_Date' && c.dataType === 'dateTime'));
+  assert.ok(model.relationships.some((r) => r.fromTable === table.name && r.fromColumn === 'Usage_Date' && r.toTable === 'Date'));
+  const repeat = buildModel({ compatibilityLevel: template.compatibilityLevel, model }, { ...settings, studioReports: true }).model;
+  assert.equal(repeat.tables.find((t) => t.name === table.name).columns.filter((c) => c.name === 'Usage_Date').length, 1);
+  assert.equal(repeat.relationships.filter((r) => r.fromTable === table.name && r.fromColumn === 'Usage_Date').length, 1);
+  const csv = buildModel(template, settings).model.tables.find((t) => t.name === table.name);
+  assert.deepEqual(csv.partitions, template.model.tables.find((t) => t.name === table.name).partitions);
+});
+
+test('Studio snapshot stays a separate non-additive tenant fact, with strict source schema and no inferred daily allocation', () => {
+  const model = buildModel(template, settings).model;
+  const table = model.tables.find((t) => t.name === STUDIO_SNAPSHOT_TABLE);
+  assert.ok(table);
+  assert.deepEqual(table.columns.map((c) => c.name), STUDIO_SNAPSHOT_COLUMNS.map((c) => c.name));
+  assert.ok(table.columns.every((c) => c.summarizeBy === 'none'));
+  assert.ok(!model.relationships.some((r) => r.fromTable === STUDIO_SNAPSHOT_TABLE || r.toTable === STUDIO_SNAPSHOT_TABLE));
+  assert.match(table.partitions[0].source.expression.join('\n'), /GetTable\("studio_entitlement_snapshot"\)/);
+  assert.doesNotMatch(table.partitions[0].source.expression.join('\n'), /MissingField.UseNull/);
+  assert.equal(buildModel({ compatibilityLevel: template.compatibilityLevel, model }, settings).model.tables.filter((t) => t.name === STUDIO_SNAPSHOT_TABLE).length, 1);
+});
 
 test('zip: stored and deflated entries read back; a missing entry or non-zip fails', () => {
   const text = Buffer.from('hello '.repeat(200));

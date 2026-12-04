@@ -48,8 +48,8 @@ describe("describeFreshness", () => {
         ).toBe("Audit log to 7 Oct · Copilot Studio to 6 Oct");
     });
 
-    it("says Cowork's date starts a week", () => {
-        expect(describeFreshness(["cowork"], { cowork: "2026-09-28T00:00:00" }, today)).toBe("Cowork to week of 28 Sept");
+    it("keeps Cowork's recorded date without assuming daily Graph or weekly export grain", () => {
+        expect(describeFreshness(["cowork"], { cowork: "2026-09-28T00:00:00" }, today)).toBe("Cowork to 28 Sept");
     });
 
     it("leaves out sources without a date", () => {

@@ -8,7 +8,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { pageStages, StageFilterContext } from "@/hooks/stage-filter.context";
-import { coworkByGroup, coworkCreditsSummary } from "@/queries/consumption";
+import { coworkByGroup, coworkCreditsSummary, studioAzureBilling } from "@/queries/consumption";
 import { CoworkStage } from "./cowork-stage";
 
 const asked = vi.hoisted(() => [] as string[]);
@@ -38,6 +38,7 @@ describe("CoworkStage on a live page", () => {
         );
 
         expect(asked).toContain(coworkCreditsSummary().query);
+        expect(asked).not.toContain(studioAzureBilling().query);
         expect(asked).not.toContain(coworkByGroup().query);
         expect(screen.queryByText("Credits by group")).toBeNull();
 

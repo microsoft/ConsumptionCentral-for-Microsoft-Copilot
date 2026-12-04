@@ -18,8 +18,12 @@ SELECTCOLUMNS(
         NOT ISBLANK([@Cost])
     ),
     "Usage Date", 'CopilotPaygSpend'[UsageDate],
-    "Product", 'CopilotPaygSpend'[Product],
-    "Product Sort", SWITCH('CopilotPaygSpend'[Product], "Copilot Studio", 1, "Cowork", 2, 3),
+    "Product", IF(COALESCE(TRIM('CopilotPaygSpend'[Product]), "") IN {"", "Unattributed"}, "Unattributed", 'CopilotPaygSpend'[Product]),
+    "Product Sort", SWITCH(TRUE(),
+        'CopilotPaygSpend'[Product] = "Copilot Studio", 1,
+        'CopilotPaygSpend'[Product] = "Cowork", 2,
+        COALESCE(TRIM('CopilotPaygSpend'[Product]), "") IN {"", "Unattributed"}, 4,
+        3),
     "Cost", [@Cost],
     "Credits", [@Credits]
 )

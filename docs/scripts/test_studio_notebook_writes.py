@@ -1591,6 +1591,8 @@ def old_cells(cells):
     for marker, after, before, code in EXPORT_SWAPS:
         i = find(old, marker)
         old[i] = swap(old[i], after, before, code)
+    snapshot = find(old, "def entitlement_snapshots(")
+    del old[snapshot - 1:snapshot + 1]
     return old
 
 
@@ -1625,7 +1627,9 @@ def run(spark, version, day, read_api=True, fail_at=None, at=time(6), settings=N
     CLOCK.now = spark.now
     spark.writes, spark.output, spark.history = [], [], []
     scope = {"__builtins__": BUILTINS, "__name__": "__main__", "spark": spark,
-             "notebookutils": SimpleNamespace(fs=SimpleNamespace(ls=spark.ls, head=spark.head)),
+             "notebookutils": SimpleNamespace(fs=SimpleNamespace(
+                 ls=spark.ls, head=spark.head,
+                 exists=lambda path: path in spark.files or any(p.startswith(path.rstrip("/") + "/") for p in spark.files))),
              "print": lambda *args, **kwargs: spark.output.append(" ".join(map(str, args)))}
     cells = dict(CODE["new" if version == "new" else "old"])
 
@@ -2224,10 +2228,12 @@ class Structure(unittest.TestCase):
                 else:
                     self.assertEqual(cell.count(whole), 1)
 
-    def test_every_code_cell_runs_but_the_summary_which_writes_nothing(self):
+    def test_write_cells_run_except_the_separately_tested_entitlement_snapshots(self):
         skipped = [i for i, c in enumerate(NEW_CELLS) if c is not None and i not in RUN_ORDER]
-        self.assertEqual(len(skipped), 1)
-        summary = NEW_CELLS[skipped[0]]
+        self.assertEqual(len(skipped), 2)
+        snapshot = find(NEW_CELLS, "def entitlement_snapshots(")
+        self.assertIn(snapshot, skipped)
+        summary = NEW_CELLS[next(i for i in skipped if i != snapshot)]
         self.assertIn(SUMMARY_MARKER, summary)
         for write in ("saveAsTable", "DeltaTable", "delete(", "merge(", "replace_rows(", "write_export("):
             self.assertNotIn(write, summary)

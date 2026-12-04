@@ -5,7 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { CONSUMPTION_AZURE, CONSUMPTION_STUDIO_AGENT, CONSUMPTION_STUDIO_PEOPLE, CONSUMPTION_STUDIO_TENANT } from "@/lib/filter-profiles";
+import { CONSUMPTION_AZURE, CONSUMPTION_METADATA, CONSUMPTION_STUDIO_DATED_RESOURCE, CONSUMPTION_STUDIO_RESOURCE, CONSUMPTION_STUDIO_PEOPLE, CONSUMPTION_STUDIO_TENANT } from "@/lib/filter-profiles";
 import type { VisualizationSpec } from "@microsoft/fabric-visuals";
 import type { DataTable } from "@microsoft/fabric-visuals-core";
 import { toRollupTree, type RollupTree } from "@/lib/rollup-tree";
@@ -35,6 +35,57 @@ import dailyQuery from "./studio-daily.dax?raw";
 import dailyCostSpec from "./studio-daily-cost.json";
 import dailyCreditsSpec from "./studio-daily-credits.json";
 import usersQuery from "./studio-users.dax?raw";
+import sourcesQuery from "./studio-sources.dax?raw";
+import snapshotQuery from "./studio-entitlement-snapshot.dax?raw";
+import resourcesQuery from "./studio-resources.dax?raw";
+import resourceDatesQuery from "./studio-resource-dates.dax?raw";
+
+/** Source grains are checked without slicers; tenant capacity never implies agent or user detail. */
+export function studioSources() {
+    return {
+        connection, filters: CONSUMPTION_METADATA, query: sourcesQuery,
+        columnMetadata: {
+            "[Tenant Rows]": { name: "Tenant Rows", displayName: "Dated tenant rows", format: FORMAT_WHOLE },
+            "[Agent Rows]": { name: "Agent Rows", displayName: "Resource feature rows", format: FORMAT_WHOLE },
+            "[User Rows]": { name: "User Rows", displayName: "User rows", format: FORMAT_WHOLE },
+            "[Model Rows]": { name: "Model Rows", displayName: "Rows with a model", format: FORMAT_WHOLE },
+            "[Feature Rows]": { name: "Feature Rows", displayName: "Rows with a feature", format: FORMAT_WHOLE },
+        } satisfies ColumnMetadataMap,
+    };
+}
+
+/** An optional reports-mode date field; probe it separately so legacy models still load. */
+export function studioResourceDates() {
+    return {
+        connection, filters: CONSUMPTION_METADATA, query: resourceDatesQuery,
+        columnMetadata: {
+            "[Dated Rows]": { name: "Dated Rows", displayName: "Dated resource rows", format: FORMAT_WHOLE },
+            "[First Date]": { name: "First Date", displayName: "First resource date" },
+            "[Last Date]": { name: "Last Date", displayName: "Last resource date" },
+        } satisfies ColumnMetadataMap,
+    };
+}
+
+/** Only an absent optional column establishes legacy compatibility, never a transport or permission failure. */
+export function isMissingStudioResourceDate(error: string | undefined): boolean {
+    return error !== undefined &&
+        /\b(?:cannot find column\s+['"]?Usage_Date\b|column\s+['"]?Usage_Date['"]?(?:\s+in\s+table\s+['"][^'"]+['"])?\s+(?:cannot be found|does not exist|was not found))\b/i.test(error);
+}
+
+/** A native tenant entitlement snapshot, deliberately separate from dated consumption. */
+export function studioEntitlementSnapshot() {
+    return {
+        connection, filters: CONSUMPTION_METADATA, query: snapshotQuery,
+        columnMetadata: {
+            "[Snapshot Date]": { name: "Snapshot Date", displayName: "Snapshot date" },
+            "[Entitled Credits]": { name: "Entitled Credits", displayName: "Entitled credits", format: FORMAT_CREDITS },
+            "[Prepaid Consumed]": { name: "Prepaid Consumed", displayName: "Prepaid consumed", format: FORMAT_CREDITS },
+            "[PAYG Consumed]": { name: "PAYG Consumed", displayName: "PAYG consumed", format: FORMAT_CREDITS },
+            "[Consumption Updated]": { name: "Consumption Updated", displayName: "Consumption updated" },
+            "[Status]": { name: "Status", displayName: "Source status" },
+        } satisfies ColumnMetadataMap,
+    };
+}
 
 const summaryColumns: ColumnMetadataMap = {
     "[Credits Consumed]": { name: "Credits Consumed", displayName: "Credits consumed", format: FORMAT_CREDITS },
@@ -101,6 +152,8 @@ const azureBillingColumns: ColumnMetadataMap = {
     "[Studio Credits]": { name: "Studio Credits", displayName: "Copilot Studio credits", format: FORMAT_CREDITS },
     "[Cowork Cost]": { name: "Cowork Cost", displayName: "Cowork", format: FORMAT_MONEY },
     "[Cowork Credits]": { name: "Cowork Credits", displayName: "Cowork credits", format: FORMAT_CREDITS },
+    "[Unattributed Cost]": { name: "Unattributed Cost", displayName: "Unattributed", format: FORMAT_MONEY },
+    "[Unattributed Credits]": { name: "Unattributed Credits", displayName: "Unattributed credits", format: FORMAT_CREDITS },
     "[Other Cost]": { name: "Other Cost", displayName: "Other", format: FORMAT_MONEY },
     "[Total Cost]": { name: "Total Cost", displayName: "Billed in Azure", format: FORMAT_MONEY },
     "[Currency]": { name: "Currency", displayName: "Currency" },
@@ -112,9 +165,8 @@ const azureBillingColumns: ColumnMetadataMap = {
 };
 
 /**
- * Copilot pay-as-you-go as Azure billed it, over the Studio period. Older
- * models have no CopilotPaygSpend table, so the query errors there and the
- * screen leaves the panel out.
+ * Copilot pay-as-you-go over the Studio period, with unattributed charges
+ * separate from Studio. Missing CopilotPaygSpend remains a visible source error.
  */
 export function studioAzureBilling() {
     return { connection, filters: CONSUMPTION_AZURE, query: azureBillingQuery, columnMetadata: azureBillingColumns };
@@ -144,14 +196,14 @@ const breakdownColumns: ColumnMetadataMap = {
 };
 
 /**
- * Agent credits by the model behind them and by the billable feature, in
+ * Copilot Studio resource credits by reported model and billable feature, in
  * one round trip; the screen splits the rows between the two charts.
  */
-export function studioBreakdown(lens: ConsumptionLens = "consumption") {
+export function studioBreakdown(lens: ConsumptionLens = "consumption", datedResources = false) {
     const spec = lens === "cost" ? breakdownCostSpec : breakdownCreditsSpec;
     return {
         connection,
-        filters: CONSUMPTION_STUDIO_AGENT,
+        filters: datedResources ? CONSUMPTION_STUDIO_DATED_RESOURCE : CONSUMPTION_STUDIO_RESOURCE,
         query: breakdownQuery,
         columnMetadata: breakdownColumns,
         vegaLiteSpec: spec as VisualizationSpec,
@@ -176,6 +228,20 @@ const agentsColumns: ColumnMetadataMap = {
 /** Top 1,000 agents in the user snapshot; shares and Total still cover the full snapshot. */
 export function studioAgents() {
     return { connection, filters: CONSUMPTION_STUDIO_PEOPLE, query: agentsQuery, columnMetadata: agentsColumns };
+}
+
+/** FeatureDetailsPerResource names resources, not verified agents, and contains no per-user activity. */
+export function studioResources(datedResources = false) {
+    return {
+        connection,
+        filters: datedResources ? CONSUMPTION_STUDIO_DATED_RESOURCE : CONSUMPTION_STUDIO_RESOURCE,
+        query: resourcesQuery,
+        columnMetadata: {
+            ...agentsColumns,
+            "[Agent]": { name: "Agent", displayName: "Reported resource" },
+            "[Resource ID]": { name: "Resource ID", displayName: "Resource ID" },
+        },
+    };
 }
 
 const GROUP_COLUMN = "Group ByGroup";

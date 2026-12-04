@@ -10,12 +10,14 @@ import { ChoiceMenu } from "@/components/choice-menu";
 import { stageAnchor } from "@/components/destinations";
 import { KpiCard, KpiStat } from "@/components/kpi-card";
 import { NotFilteredHint } from "@/components/not-filtered-hint";
+import { QueryEmpty, QueryError, QueryLoading } from "@/components/query-states";
 import { OnDemand } from "@/components/on-demand";
 import { Section } from "@/components/section";
 import { SegmentedControl } from "@/components/segmented-control";
 import { formatPeriod } from "@/lib/format-period";
 import { readNumber, readText } from "@/lib/summary-row";
 import { formatCell } from "@/lib/tree-grid";
+import { azureEnabled } from "@/lib/runtime-config";
 import {
     coworkByGroup,
     coworkCreditsSummary,
@@ -34,7 +36,7 @@ import {
 } from "@/queries/consumption";
 import { billedText, readAzureBilling } from "./azure-billing";
 import { coworkLimitState } from "./cowork-limit";
-import { CREDIT_CURRENCY, LENSES, moneyCell, standalone, useConsumptionSummary, useConsumptionTable } from "./data";
+import { CREDIT_CURRENCY, LENSES, moneyCell, standalone, useConsumptionSummary, useConsumptionTable, type SummaryResult } from "./data";
 import { COWORK_COST_HEADLINE, COWORK_CREDITS_HEADLINE } from "./headlines";
 import { ChartPanel, KpiRowState, NoteCard, RollupGrid, type TreeColumn } from "@/components/report-panels";
 
@@ -61,13 +63,28 @@ const COST_COLUMNS: readonly TreeColumn[] = [
 interface CoworkStageProps {
     options: ConsumptionOptions | undefined;
     rates: string | undefined;
+    sources?: SummaryResult;
 }
 
 /**
  * The report's two Cowork / Work IQ pages as one stage: what was consumed,
  * then what it cost, prepaid capacity first and pay-as-you-go after it.
  */
-export function CoworkStage({ options, rates }: CoworkStageProps) {
+export function CoworkStage({ sources, ...props }: CoworkStageProps) {
+    if (sources && (sources.error !== undefined || !sources.loaded || (readNumber(sources.row, "[Cowork Rows]") ?? 0) === 0)) {
+        return (
+            <Section id={stageAnchor("cowork-credits")} title="Cowork / Work IQ" description="Per-user credits from Microsoft Graph or a supported credit export.">
+                {sources.error !== undefined ? <QueryError message={sources.error} onRetry={sources.refetch} />
+                    : !sources.loaded ? <QueryLoading />
+                    : <QueryEmpty title="No Cowork credit source loaded" description="Load the Microsoft Graph per-user credit report and refresh the semantic model. Missing credit rows are not evidence of zero usage." />}
+            </Section>
+        );
+    }
+    return <CoworkContent {...props} />;
+}
+
+function CoworkContent({ options, rates }: CoworkStageProps) {
+    const azureSelected = azureEnabled();
     const [lens, setLens] = useState<ConsumptionLens>("consumption");
     const [period, setPeriod] = useState<string>();
     const [service, setService] = useState<string>();
@@ -97,11 +114,13 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
     const row = summary.row;
     const cost = lens === "cost";
     // Azure's daily billing has no Cowork weeks to follow, so it reads every day it has.
-    const azureBilling = useConsumptionSummary(studioAzureBilling());
-    const azure = readAzureBilling(azureBilling);
+    const azureBillingSource = studioAzureBilling();
+    const azureBilling = useConsumptionSummary(azureSelected ? azureBillingSource : { ...azureBillingSource, query: "" });
+    const azure = azureSelected ? readAzureBilling(azureBilling) : undefined;
     const azureBilled = azure && billedText(azure, azure.coworkCost, azure.coworkCredits);
     const azureText = azureBilled && `${azureBilled} of pay-as-you-go, ${azure.window}, as Azure Cost Management recorded it.`;
     const { allowanceUsed, policyHeadroom, usersOverLimit, noLimitSet } = coworkLimitState(row);
+    const hasPolicies = (readNumber(row, "[Policies]") ?? 0) > 0;
 
     return (
         <Section
@@ -145,13 +164,17 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                 </div>
             }
         >
+            <p className="text-300 text-muted-foreground">
+                Microsoft Graph per-user credits are a supported source; Viva Insights is not required.
+            </p>
             <NotFilteredHint from={[summary.notFilteredBy, weekly.notFilteredBy, azure ? azureBilling.notFilteredBy : undefined]} />
+            {azureSelected && azureBilling.error !== undefined && <QueryError message={azureBilling.error} onRetry={azureBilling.refetch} />}
             <KpiRowState
                 summary={summary}
                 count={5}
                 className={KPI_GRID}
                 emptyTitle="No Cowork credits"
-                emptyDescription="Consumption Central has no Cowork or Work IQ credit rows for this period. Check that the credit export has loaded."
+                emptyDescription="No credit rows matched this period. Check that the Graph per-user report or supported credit export has loaded."
             >
                 {cost ? (
                     <>
@@ -183,12 +206,12 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                             prefix={CREDIT_CURRENCY}
                             detail="Across consuming users"
                         />
-                        <KpiCard
+                        {hasPolicies && <KpiCard
                             label="Policy headroom"
                             value={noLimitSet ? undefined : policyHeadroom}
                             emptyValue="No limit set"
                             detail={noLimitSet ? "No Cowork credit allowance is configured" : "Credits left under the policy allowances"}
-                        />
+                        />}
                     </>
                 ) : (
                     <>
@@ -204,7 +227,7 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                             detail={<KpiStat label="Active each week" value={readNumber(row, "[Weekly Active Users]")} />}
                         />
                         <KpiCard label="Credits per user" value={readNumber(row, "[Avg Credits Per User]")} />
-                        <KpiCard
+                        {hasPolicies && <KpiCard
                             label="Allowance used"
                             value={noLimitSet ? undefined : allowanceUsed}
                             emptyValue="No limit set"
@@ -216,8 +239,8 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                                     <KpiStat label="Users over limit" value={usersOverLimit} format="percent" />
                                 )
                             }
-                        />
-                        <KpiCard label="Spending policies" value={readNumber(row, "[Policies]")} />
+                        />}
+                        {hasPolicies && <KpiCard label="Spending policies" value={readNumber(row, "[Policies]")} />}
                     </>
                 )}
             </KpiRowState>
@@ -231,8 +254,8 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                 headline={cost ? COWORK_COST_HEADLINE : COWORK_CREDITS_HEADLINE}
                 subtitle={
                     cost
-                        ? "Prepaid and pay-as-you-go cost for each week in the period"
-                        : "Credits each week, across every week the export holds"
+                        ? "Estimated prepaid and pay-as-you-go cost for each week in the period"
+                        : "Reported credits grouped by week; the source may report daily"
                 }
                 emptyTitle="No weekly credits"
                 emptyDescription="The credit export has no weeks for this service yet."
@@ -244,7 +267,7 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                     label={cost ? "Show cost by group" : "Show credits by group"}
                     note="Each group, then its people. The slowest list on this page."
                 >
-                    <CoworkByGroup extra={extra} cost={cost} lens={lens} groupLabel={groupLabel} />
+                    <CoworkByGroup extra={extra} cost={cost} lens={lens} groupLabel={groupLabel} noLimitSet={noLimitSet || !hasPolicies} />
                 </OnDemand>
                 <NoteCard
                     title="How it is billed"
@@ -266,11 +289,13 @@ function CoworkByGroup({
     cost,
     lens,
     groupLabel,
+    noLimitSet,
 }: {
     extra: readonly string[];
     cost: boolean;
     lens: ConsumptionLens;
     groupLabel: string | undefined;
+    noLimitSet: boolean;
 }) {
     const byGroup = useConsumptionTable(coworkByGroup(), extra);
     return (
@@ -282,7 +307,7 @@ function CoworkByGroup({
                 labelColumn={COWORK_LABEL_COLUMN}
                 labelHeader={`${groupLabel ?? "Group"} / person`}
                 labelWidth={232}
-                columns={cost ? COST_COLUMNS : CONSUMPTION_COLUMNS}
+                columns={cost ? COST_COLUMNS : noLimitSet ? CONSUMPTION_COLUMNS.filter((column) => column.id !== "Policy" && column.id !== "Allowance Used") : CONSUMPTION_COLUMNS}
                 variant={lens}
                 title={cost ? "Cost by group" : "Credits by group"}
                 subtitle={

@@ -53,7 +53,7 @@ function Workspace() {
         const destination = selected.kind === "destination" ? available.find((candidate) => candidate.id === selected.id) : undefined;
         const id = destination?.id ?? home;
         const stage = destination && selected.kind === "destination" ? selected.stage : undefined;
-        return { kind: "destination", id, stage: openStage(destinations.find((candidate) => candidate.id === id)!, stage) };
+        return { kind: "destination", id, stage: openStage(available.find((candidate) => candidate.id === id)!, stage) };
     }, [selected, packs, available, home]);
 
     const applicable = useMemo(

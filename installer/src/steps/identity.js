@@ -1221,19 +1221,26 @@ export function writeAdminPack(ctx) {
  */
 export async function ensureIdentity(ctx, who) {
   const { ui, config } = ctx;
+  if (config.apiOnly && secretMode(config) === 'notebook') {
+    throw new Error('API-only installs require secure credential storage; configure Key Vault instead of inline notebook secrets.');
+  }
   const ds = config.dataSources;
   if (!secretWanted(ds) && !appNeeded(config)) {
     ui.ok('These choices need no app registration or secret');
     return undefined;
   }
-  if (secretWanted(ds)) await ensureKeyVault(ctx);
+  const fabricCredential = secretMode(config) === 'fabric-connection';
+  if (fabricCredential && ds.github === 'api') {
+    throw new Error('Fabric bearer connections do not supply a GitHub PAT. Use Key Vault for the GitHub API source.');
+  }
+  if (secretWanted(ds) && !fabricCredential) await ensureKeyVault(ctx);
   const byAdmin = secretMode(config) === 'keyvault-admin';
   /** @type {string[]} */
   const adminAdds = [];
   /** @type {string[]} */
   const waits = [];
   if (appNeeded(config)) {
-    await ensureApp(ctx, { secret: appWanted(ds) });
+    await ensureApp(ctx, { secret: appWanted(ds) && !fabricCredential });
     if (appWanted(ds) && byAdmin && !config.keyVault.secretSetAt) adminAdds.push('the client secret');
     if (requiredPermissions(config).length && !(await ensureConsent(ctx, who))) waits.push('admin consent is granted');
   }

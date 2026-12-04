@@ -16,6 +16,7 @@ import { FILTER_KEYS } from "@/lib/filters";
 import { formatKpi } from "@/lib/format-kpi";
 import { fitFontSize } from "@/lib/kpi-fit";
 import { readNumber, type SummaryRow } from "@/lib/summary-row";
+import { azureEnabled, studioReportsEnabled } from "@/lib/runtime-config";
 import { cn } from "@/lib/utils";
 import {
     azureCurrencyFilter,
@@ -29,7 +30,7 @@ import {
     type ConsumptionOptions,
 } from "@/queries/consumption";
 import { azureDailySpend, coworkWeeklySpend, earlierDate, studioDailySpend } from "./budget-series";
-import { CREDIT_CURRENCY, SMALL, useConsumptionTable, type TableResult } from "./data";
+import { CREDIT_CURRENCY, SMALL, useConsumptionTable, type TableResult, type SummaryResult } from "./data";
 
 const STATUS_LABEL: Record<RunwayStatus, string> = {
     "no-data": "No data",
@@ -100,7 +101,7 @@ function RunwayCard({ label, result, empty, runway, prefix, weekly }: RunwayCard
                     <span className={cn(SMALL, "font-semibold", STATUS_TONE[status])}>{STATUS_LABEL[status]}</span>
                 )}
             </div>
-            {result.error !== undefined && !empty ? (
+            {result.error !== undefined ? (
                 <QueryError className="min-h-[160px]" message={result.error} onRetry={result.refetch} />
             ) : result.isLoading && !empty ? (
                 <QueryLoading className="min-h-[160px]" />
@@ -183,6 +184,7 @@ interface BudgetRunwayStageProps {
     azure: AzureMode;
     /** Row counts per product, so an empty source shows as empty rather than loading. */
     sources: SummaryRow | undefined;
+    azureSource?: SummaryResult;
 }
 
 /**
@@ -190,13 +192,15 @@ interface BudgetRunwayStageProps {
  * month ends if the rest of it goes at the same daily pace. It always reads
  * the latest month in the data, whatever dates the page shows.
  */
-export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStageProps) {
+export function BudgetRunwayStage({ options, azure, sources, azureSource }: BudgetRunwayStageProps) {
+    const reports = studioReportsEnabled();
+    const azureSelected = azureEnabled();
     const { saved } = useCommercialTerms();
     const studioBudget = saved?.budgetStudio ?? undefined;
     const coworkBudget = saved?.budgetCowork ?? undefined;
     const azureBudget = saved?.budgetAzure ?? undefined;
 
-    const studio = useConsumptionTable(studioDaily("cost"), [], RUNWAY_IGNORES);
+    const studio = useConsumptionTable(waiting(studioDaily("cost"), reports), [], RUNWAY_IGNORES);
     const cowork = useConsumptionTable(coworkWeekly("cost"), [], RUNWAY_IGNORES);
 
     const basis = options?.costBases[0];
@@ -208,12 +212,17 @@ export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStage
     );
     // Actual and amortized rows describe the same spend, so the solution feed waits for a basis.
     const solution = useConsumptionTable(
-        waiting(azureSolutionDaily(), azure.kind === "solution" && options !== undefined),
+        waiting(azureSolutionDaily(), azureSelected && azure.kind === "solution" && options !== undefined),
         azureFilters,
         RUNWAY_IGNORES,
     );
-    const foundry = useConsumptionTable(waiting(foundryDaily(), azure.kind === "foundry"), [], RUNWAY_IGNORES);
-    const azureResult = azure.kind === "foundry" ? foundry : solution;
+    const foundry = useConsumptionTable(waiting(foundryDaily(), azureSelected && azure.kind === "foundry"), [], RUNWAY_IGNORES);
+    const azureSeries = azure.kind === "foundry" ? foundry : solution;
+    const azureResult = azureSource?.error !== undefined
+        ? { ...azureSeries, error: azureSource.error, refetch: azureSource.refetch }
+        : azureSource && !azureSource.loaded
+          ? { ...azureSeries, isLoading: true }
+          : azureSeries;
     const azureCurrency = azure.kind === "solution" ? currencies[0] : azure.kind === "foundry" ? azure.currency : undefined;
     const azurePrefix = currencyPrefix(azureCurrency);
 
@@ -236,7 +245,7 @@ export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStage
             description="This month's spend against the monthly budgets set under Monthly budgets, and where the month ends at the same daily pace. It reads the latest month in the data, whatever dates are chosen, in the currency each product is billed in."
         >
             <NotFilteredHint ignored={RUNWAY_IGNORES} reason={RUNWAY_REASON} />
-            <div className="grid gap-300 md:grid-cols-3">
+            <div className={cn("grid gap-300", reports && azureSelected ? "md:grid-cols-3" : reports || azureSelected ? "md:grid-cols-2" : undefined)}>
                 <RunwayCard
                     label="Cowork / Work IQ"
                     result={cowork}
@@ -245,24 +254,24 @@ export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStage
                     prefix={CREDIT_CURRENCY}
                     weekly
                 />
-                <RunwayCard
+                {reports && <RunwayCard
                     label="Copilot Studio"
                     result={studio}
                     empty={known && !hasRows("[Studio Rows]")}
                     runway={studioRunway}
                     prefix={CREDIT_CURRENCY}
-                />
-                <RunwayCard
+                />}
+                {azureSelected && <RunwayCard
                     label={azureCurrency ? `Azure (${azureCurrency})` : "Azure"}
                     result={azureResult}
-                    empty={azure.kind === "none" || (known && !hasRows("[Azure Rows]"))}
+                    empty={(azureSource === undefined || azureSource.loaded) && (azure.kind === "none" || (known && !hasRows("[Azure Rows]")))}
                     runway={azureRunway}
                     prefix={azurePrefix}
-                />
+                />}
             </div>
             <p className={cn(SMALL, "max-w-[68ch] text-muted-foreground")}>
                 The month-end figure is a straight line from the average day so far, not a forecast.
-                {basis ? ` Azure uses the ${basis.toLowerCase()} cost basis.` : ""}
+                {azureSelected && basis ? ` Azure uses the ${basis.toLowerCase()} cost basis.` : ""}
             </p>
         </Section>
     );

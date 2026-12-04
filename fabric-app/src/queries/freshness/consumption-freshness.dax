@@ -1,7 +1,7 @@
 EVALUATE
 // The last date each Consumption Central source has rows for. 'Reporting Date'
-// runs on past the data, so each fact table's own date is read. Cowork credits
-// arrive weekly, so theirs is the start of the last week loaded.
+// runs on past the data, so each fact table's own date is read. Cowork may
+// contain daily Graph reports or weekly exports; keep the date as recorded.
 ROW(
     "Cowork Last Date", MAX(CreditsWeekly[MetricDate]),
     "Studio Last Date", MAX('Credit Consumption (Tenant)'[Usage_Date]),

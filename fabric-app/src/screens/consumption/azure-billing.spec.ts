@@ -50,4 +50,18 @@ describe("Azure-billed pay-as-you-go", () => {
         expect(billing.currencies).toBe("EUR, GBP");
         expect(billedText(billing, billing.totalCost)).toBe("77.86");
     });
+
+    it("keeps the verified tagged Studio and untagged charge aggregates separate", () => {
+        const billing = readAzureBilling(summary({
+            "[Rows]": BILLED["[Rows]"],
+            "[Studio Cost]": 13.478763,
+            "[Unattributed Cost]": 33.79,
+            "[Currency]": "USD",
+        }))!;
+        expect(billing.studioCost).toBe(13.478763);
+        expect(billing.unattributedCost).toBe(33.79);
+        expect(billing.unattributedCredits).toBeUndefined();
+        expect(billedText(billing, billing.studioCost)).toBe("$13.48");
+        expect(billedText(billing, billing.unattributedCost)).toBe("$33.79");
+    });
 });

@@ -62,6 +62,34 @@ import byGroupRows from "./__fixtures__/cowork-by-group.rows.json";
 import breakdownFixture from "./__fixtures__/studio-breakdown.rows.json";
 import usersRows from "./__fixtures__/studio-users.rows.json";
 
+describe("explicit source profile queries", () => {
+    it("does not probe disabled optional Studio or Azure facts for the Graph-only profile", () => {
+        const queries = [
+            consumptionByProduct(false, false).query,
+            consumptionNotes(false).query,
+            consumptionSources(false, false).query,
+            consumptionOptions(false, false).query,
+            consumptionDates(false, false).query,
+        ];
+        for (const query of queries) {
+            expect(query).not.toMatch(/Studio Period|Credit Consumption|Studio Entitlement|AzureSolutionSpend|AzureAiSpend|Azure Cost Basis/);
+        }
+        expect(consumptionSources(false, false).query).toContain('"Studio Rows", BLANK()');
+        expect(consumptionSources(false, false).query).toContain('"Azure Rows", BLANK()');
+        expect(consumptionByProduct(false, false).query).toContain("'Reporting Product'[Product] = \"Cowork / Work IQ\"");
+        expect(consumptionDates(false, false).query).toContain("CreditsWeekly[MetricDate]");
+    });
+
+    it("keeps explicitly selected Azure separate from unselected Studio reports", () => {
+        expect(consumptionSources(false, true).query).toContain("COUNTROWS('AzureSolutionSpend')");
+        expect(consumptionSources(false, true).query).not.toContain("Credit Consumption");
+        expect(consumptionByProduct(false, true).query).toContain('IN {"Cowork / Work IQ", "Azure AI Foundry"}');
+        expect(consumptionOptions(false, true).query).not.toContain("'Studio Period'");
+        expect(consumptionOptions(true, false).query).toContain("'Studio Period'");
+        expect(consumptionOptions(true, false).query).not.toContain("'Azure Cost Basis'");
+    });
+});
+
 const modules = [
     { name: "consumptionDates", factory: () => consumptionDates(), columns: liveColumns.consumptionDates },
     { name: "consumptionByProduct", factory: () => consumptionByProduct(), columns: liveColumns.consumptionByProduct },
@@ -133,6 +161,47 @@ function collectFields(node: unknown, found = { read: new Set<string>(), made: n
 }
 
 describe("consumption query contract", () => {
+    it("uses solution spend for the overview when present, without adding legacy or overlapping PAYG exports", () => {
+        const query = consumptionByProduct().query;
+        expect(query).toContain("CALCULATE(COUNTROWS('AzureSolutionSpend')");
+        expect(query).toMatch(/IF\(_HasSolution,\s*IF\(_SolutionCurrencies = 1,\s*CALCULATE\(\[Azure Selected Cost\]/);
+        expect(query).toContain('"Cost", IF(\'Reporting Product\'[Product] = "Azure AI Foundry", _AzureCost, [Reporting Product Cost])');
+        expect(query).toContain("KEEPFILTERS(_SolutionWindow)");
+        expect(query).toContain("'AzureSolutionSpend'[UsageDate] >= _Lo");
+        expect(query).toContain("'AzureSolutionSpend'[UsageDate] <= _Hi");
+        expect(query).toContain('FORMAT(_SolutionFirst, "yyyy-MM-dd")');
+        expect(query).not.toContain("CopilotPaygSpend");
+        expect(query).not.toContain("AzureAiSpend");
+        expect(query).not.toMatch(/\[Azure Selected Cost\]\s*\+|\+\s*\[Reporting Foundry Cost\]/);
+    });
+
+    it("takes overview currency from the same solution/date source and declines mixed-currency totals", () => {
+        const notes = consumptionNotes().query;
+        expect(notes).toContain('"Azure Currency", IF(_HasSolution, _SolutionCurrency,');
+        expect(notes).toContain("VALUES('AzureSolutionSpend'[Currency])");
+        expect(notes).toContain("KEEPFILTERS(_SolutionWindow)");
+        expect(consumptionByProduct().query).toContain('IF(_SolutionCurrencies > 1, "Multiple billing currencies; select one on Azure"');
+    });
+
+    it("keeps the Azure detail and PAYG billing views on independent authoritative feeds", () => {
+        expect(azureSolutionSummary().query).toContain('"Selected Cost", [Azure Selected Cost]');
+        expect(azureSolutionByService().query).toContain("'AzureSolutionSpend'[ServiceName]");
+        const billing = studioAzureBilling().query;
+        expect(billing).toContain('"Total Cost", SUMX(Billed, \'CopilotPaygSpend\'[Cost])');
+        expect(billing).not.toContain("AzureAiSpend");
+        expect(billing).not.toContain("AzureSolutionSpend");
+    });
+
+    it("requires explicit Studio attribution and keeps blank/Unattributed charges outside Studio and other-product totals", () => {
+        const billing = studioAzureBilling().query;
+        expect(billing).toContain('"Studio Cost", SUMX(FILTER(Billed, \'CopilotPaygSpend\'[Product] = "Copilot Studio")');
+        expect(billing).toContain('"Studio Credits", SUMX(FILTER(Credits, \'CopilotPaygSpend\'[Product] = "Copilot Studio")');
+        expect(billing).toContain('VAR Unattributed = FILTER(Billed, COALESCE(TRIM(\'CopilotPaygSpend\'[Product]), "") IN {"", "Unattributed"})');
+        expect(billing).toContain('"Unattributed Cost", SUMX(Unattributed, \'CopilotPaygSpend\'[Cost])');
+        expect(billing).toContain('&& NOT COALESCE(TRIM(\'CopilotPaygSpend\'[Product]), "") IN {"", "Unattributed"}');
+        expect(studioAzureDaily().query).toContain('"Product", IF(COALESCE(TRIM(\'CopilotPaygSpend\'[Product]), "") IN {"", "Unattributed"}, "Unattributed"');
+    });
+
     it.each(modules)("$name covers exactly the columns the model returns", ({ factory, columns }) => {
         expect(Object.keys(factory().columnMetadata).sort()).toEqual([...columns].sort());
     });

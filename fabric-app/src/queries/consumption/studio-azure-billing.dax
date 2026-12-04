@@ -10,6 +10,8 @@ VAR Hi = IF(WindowDays = 0, AzureLast, COALESCE(ExportLast, AzureLast))
 VAR Lo = IF(WindowDays = 0, CALCULATE(MIN('CopilotPaygSpend'[UsageDate]), REMOVEFILTERS('CopilotPaygSpend')), Hi - WindowDays + 1)
 VAR Billed = FILTER(ALL('CopilotPaygSpend'), 'CopilotPaygSpend'[UsageDate] >= Lo && 'CopilotPaygSpend'[UsageDate] <= Hi)
 VAR Credits = FILTER(Billed, CONTAINSSTRING('CopilotPaygSpend'[Meter], "Copilot Credit"))
+// The shared credit meter does not identify a product when source attribution is absent.
+VAR Unattributed = FILTER(Billed, COALESCE(TRIM('CopilotPaygSpend'[Product]), "") IN {"", "Unattributed"})
 VAR Currencies = DISTINCT(SELECTCOLUMNS(Billed, "Currency", 'CopilotPaygSpend'[Currency]))
 RETURN
 ROW(
@@ -17,7 +19,11 @@ ROW(
     "Studio Credits", SUMX(FILTER(Credits, 'CopilotPaygSpend'[Product] = "Copilot Studio"), 'CopilotPaygSpend'[UsageQuantity]),
     "Cowork Cost", SUMX(FILTER(Billed, 'CopilotPaygSpend'[Product] = "Cowork"), 'CopilotPaygSpend'[Cost]),
     "Cowork Credits", SUMX(FILTER(Credits, 'CopilotPaygSpend'[Product] = "Cowork"), 'CopilotPaygSpend'[UsageQuantity]),
-    "Other Cost", SUMX(FILTER(Billed, NOT 'CopilotPaygSpend'[Product] IN {"Copilot Studio", "Cowork"}), 'CopilotPaygSpend'[Cost]),
+    "Unattributed Cost", SUMX(Unattributed, 'CopilotPaygSpend'[Cost]),
+    "Unattributed Credits", SUMX(FILTER(Unattributed, CONTAINSSTRING('CopilotPaygSpend'[Meter], "Copilot Credit")), 'CopilotPaygSpend'[UsageQuantity]),
+    "Other Cost", SUMX(FILTER(Billed,
+        NOT 'CopilotPaygSpend'[Product] IN {"Copilot Studio", "Cowork"}
+            && NOT COALESCE(TRIM('CopilotPaygSpend'[Product]), "") IN {"", "Unattributed"}), 'CopilotPaygSpend'[Cost]),
     "Total Cost", SUMX(Billed, 'CopilotPaygSpend'[Cost]),
     "Currency", IF(COUNTROWS(Currencies) = 1, MAXX(Currencies, [Currency])),
     "Currencies", CONCATENATEX(Currencies, [Currency], ", ", [Currency], ASC),

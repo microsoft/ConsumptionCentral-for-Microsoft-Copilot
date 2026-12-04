@@ -1,0 +1,7 @@
+EVALUATE
+ROW(
+    "Reporting Window", [Reporting Window],
+    "Reporting Caveat", BLANK(),
+    "Rates In Use", [Rates In Use],
+    "Azure Currency", BLANK()
+)

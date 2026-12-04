@@ -7,7 +7,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { foreignRecord } from './other-installs.js';
-import { normaliseDataSources } from './uploads.js';
+import { apiOnlyDataSources, normaliseDataSources } from './uploads.js';
 import { PRODUCT_NAME, RECORD_FILE, RECORD_PRODUCT, SECRET_NAME } from './product.js';
 
 export const CONFIG_VERSION = 1;
@@ -18,6 +18,7 @@ export const DEFAULT_CONFIG_FILE = RECORD_FILE;
  * @property {number} version
  * @property {string} product  Which installer made the record: always RECORD_PRODUCT.
  * @property {'fabric' | 'pax'} [target]  The route: Fabric, or no Fabric (SharePoint + PAX). Fabric when absent.
+ * @property {boolean} [apiOnly]  API-only Fabric setup; no Viva inputs, and empty API facts do not pass acceptance.
  * @property {string} [tenantId]
  * @property {import('./uploads.js').DataSourceModes} dataSources  How each source arrives: API, uploaded CSV, or skipped.
  * @property {UploadsConfig} uploads
@@ -36,6 +37,8 @@ export const DEFAULT_CONFIG_FILE = RECORD_FILE;
  * @property {PaxConfig} [pax]  The PAX route: the scheduled refresh on this PC.
  * @property {PowerBiConfig} [powerBi]  The PAX route: how the report was published and is refreshed. Its workspace is in `fabric`.
  * @property {ManagedAppConfig} [managedApp]  The PAX route: the app, deployed as a Copilot managed app and shared with the viewer group.
+ * @property {{ id?: string, name?: string, url?: string, deployedAt?: string, deploymentPending?: boolean }} [fabricApp]  The Fabric route's model-backed app. Never reuses the PAX app or global deployment defaults.
+ * @property {{ id?: string, name?: string, secretExpires?: string, creationPending?: boolean, verifiedAt?: string, probeNotebookId?: string, probeJobId?: string, localConnectionId?: string, armId?: string, armName?: string, armLocalConnectionId?: string, armCreationPending?: boolean } & import('./steps/secrets.js').SecretSlot} [notebookConnection]  Dedicated code-first Fabric credential store; never contains a credential value.
  * @property {{ days: number }} [history]  How many days of history the PAX route's files hold. The org file is a whole snapshot, so Consumption Central's records leave it unset.
  * @property {{ completed: string[], runFirstLoad?: boolean, reloadHistoryDays?: number, baseRevision?: string, approved?: boolean, uploads?: { token?: string, name: string }[] }} [setup] Browser setup draft progress; never contains secrets. runFirstLoad and reloadHistoryDays are kept only in the draft, never in the install record.
  */
@@ -88,7 +91,8 @@ export const DEFAULT_CONFIG_FILE = RECORD_FILE;
  * - `notebook`: no Key Vault. The installer writes it into the notebooks as plain text, where anyone
  *   with a role in the workspace can read it. It lasts 90 days by default and every install, repair
  *   or update replaces it.
- * @typedef {'keyvault' | 'keyvault-admin' | 'notebook'} SecretMode
+ * - `fabric-connection`: audience-specific Fabric bearer connections on a credential-store notebook.
+ * @typedef {'keyvault' | 'keyvault-admin' | 'notebook' | 'fabric-connection'} SecretMode
  */
 
 /**
@@ -202,6 +206,7 @@ export const flowIdentity = (config) => (config.uploads?.flowIdentity === 'app' 
  * @property {string} [database]
  * @property {string} [signature]  What the deployed definition was built from.
  * @property {string} [connectionId]
+ * @property {'service-principal' | 'user-oauth'} [connectionAuth]  Omitted uses the app. User OAuth requires an explicitly recorded SQL OAuth connection.
  * @property {string} [connectionName]
  * @property {string} [secretKeyId]  The app secret that only the connection holds.
  * @property {string} [secretExpires]
@@ -322,12 +327,27 @@ export function emptyConfig() {
 }
 
 /**
+ * New Fabric installs start with application-authenticated APIs. Existing records keep their choices.
+ * @param {'fabric' | 'pax'} [target]
+ * @returns {InstallConfig}
+ */
+export function newConfig(target = 'fabric') {
+  const config = emptyConfig();
+  config.target = target;
+  if (target === 'fabric') {
+    config.apiOnly = true;
+    config.dataSources = apiOnlyDataSources();
+  }
+  return config;
+}
+
+/**
  * @param {string} file
  * @returns {{ config: InstallConfig, existed: boolean }}
  */
 export function loadConfig(file) {
   if (!existsSync(file)) {
-    const config = emptyConfig();
+    const config = newConfig();
     remember(config, file, null, JSON.stringify(config));
     return { config, existed: false };
   }

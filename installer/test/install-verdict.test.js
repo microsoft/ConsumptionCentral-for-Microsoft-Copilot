@@ -12,6 +12,7 @@ import { loadConfig, saveConfig } from '../src/config.js';
 import { createCtx, install, update } from '../src/install.js';
 import { THE_APP } from '../src/managed-app/flow.js';
 import { COWORK_DATAFLOW_ACTIVITY } from '../src/transform/pipeline.js';
+import { defaultDataSources } from '../src/uploads.js';
 import { fakeAzureGraph, fakeFabric, fakePowerBi, fakeUi, httpError, realSources } from './fakes.js';
 
 const forbidden = async () => {
@@ -50,6 +51,8 @@ async function runInstall(t, o = {}) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'consumption-central-setup.json');
   const config = loadConfig(file).config;
+  config.apiOnly = false;
+  config.dataSources = defaultDataSources();
   config.target = 'fabric';
   config.tenantId = 'tenant-1';
   Object.assign(config.fabric, { workspaceId: 'ws-1', workspaceName: 'Analytics', lakehouseId: 'lh-1', lakehouseName: 'ConsumptionCentral' });

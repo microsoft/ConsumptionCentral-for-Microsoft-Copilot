@@ -35,7 +35,7 @@ import { CREDIT_CURRENCY, moneyCell, SMALL, useConsumptionTable } from "./data";
 
 const STAGE = "chargeback";
 const TITLE = "Chargeback";
-const DESCRIPTION = "What each cost centre or department owes for Cowork and Work IQ credits, from the spending policy file.";
+const DESCRIPTION = "Estimated allocation of reported Cowork and Work IQ credits to the cost centre or department on the spending policy, not an invoice.";
 const KPI_GRID = "grid gap-300 md:grid-cols-2 xl:grid-cols-5";
 const money = moneyCell(CREDIT_CURRENCY);
 
@@ -208,7 +208,7 @@ function ChargebackContent({ options, rates }: ChargebackStageProps) {
                         <p className={`${SMALL} border-t border-border px-500 py-300 text-muted-foreground`}>
                             <span className="font-semibold text-foreground">No billing columns yet. </span>
                             Add CostCentre, Department, BillingOwner and ChargeCode to the spending policy file, then run
-                            the loads again. A fresh Viva export does not have them, so add them back after each one.
+                            the loads again. Microsoft Graph credit reports do not supply these organisation-specific chargeback fields.
                         </p>
                     )}
                 </NoteCard>

@@ -42,6 +42,24 @@ async function inDir(fn) {
 /** @param {() => Promise<any>} getWorkspace */
 const fabricThat = (getWorkspace) => ({ getWorkspace: async (/** @type {string} */ _id) => getWorkspace() });
 
+test('record: new Fabric installs default to app APIs without migrating saved sources or SQL OAuth', () =>
+  inDir((dir) => {
+    const file = join(dir, 'setup.json');
+    const fresh = loadConfig(file).config;
+    assert.equal(fresh.apiOnly, true);
+    assert.equal(fresh.dataSources.costManagement, 'api');
+    assert.equal(fresh.dataSources.studioCredits, 'skip');
+    assert.notEqual(fresh.semanticModel.connectionAuth, 'user-oauth');
+    const saved = record();
+    saved.dataSources.studioCredits = 'reports';
+    saved.semanticModel.connectionAuth = 'user-oauth';
+    saveConfig(file, saved);
+    const loaded = loadConfig(file).config;
+    assert.equal(loaded.apiOnly, undefined, 'legacy saved profile is not silently replaced');
+    assert.equal(loaded.dataSources.studioCredits, 'reports');
+    assert.equal(loaded.semanticModel.connectionAuth, 'user-oauth');
+  }));
+
 test('record: archiving renames it beside itself with the date and time, and never overwrites', () =>
   inDir((dir) => {
     const file = join(dir, 'consumption-central-setup.json');

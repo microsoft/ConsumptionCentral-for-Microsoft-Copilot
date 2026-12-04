@@ -139,6 +139,12 @@ export function notebookSettings(ctx, nb, opts = {}) {
   const { config, user } = ctx;
   const f = config.fabric;
   const inline = secretMode(config) === 'notebook';
+  const bearer = secretMode(config) === 'fabric-connection' && usesSecret(config, nb);
+  const connection = config.notebookConnection;
+  const connectionId = nb.key === 'azureAi' ? connection?.armLocalConnectionId : connection?.localConnectionId;
+  if (bearer && (!connectionId || !connection?.probeNotebookId || !config.app.appId)) {
+    throw new Error(`Bind the ${nb.key === 'azureAi' ? 'ARM' : 'Graph'} connection to the credential-store notebook and record its notebook-local ID before deploying ${nb.key}.`);
+  }
   const value = (!opts.placeholder && ctx.pendingSecret) || SECRET_PLACEHOLDER;
   /** @type {Record<string, string>} */
   let values = {};
@@ -153,7 +159,7 @@ export function notebookSettings(ctx, nb, opts = {}) {
       values = {
         TENANT_ID: user.tenantId,
         CLIENT_ID: /** @type {string} */ (config.app.appId),
-        KEY_VAULT_URL: inline ? '' : /** @type {string} */ (config.keyVault.uri),
+        KEY_VAULT_URL: inline || bearer ? '' : /** @type {string} */ (config.keyVault.uri),
         CLIENT_SECRET_NAME: inline ? '' : config.keyVault.secretName,
       };
       if (inline) patches.push({ find: AZURE_AI_SECRET_FIND, replace: `secret = ${pyString(value)}  # ${INLINE_SECRET_NOTE}` });
@@ -166,7 +172,7 @@ export function notebookSettings(ctx, nb, opts = {}) {
         SUBSCRIPTION_ID: /** @type {string} */ (config.consumption.azureSubscriptionId),
         TENANT_ID: user.tenantId,
         CLIENT_ID: /** @type {string} */ (config.app.appId),
-        KEY_VAULT_URL: inline ? '' : /** @type {string} */ (config.keyVault.uri),
+        KEY_VAULT_URL: inline || bearer ? '' : /** @type {string} */ (config.keyVault.uri),
         CLIENT_SECRET_NAME: inline ? '' : config.keyVault.secretName,
       };
       if (paygReadable(config).length) patches.push(paygPatch(paygReadable(config)));
@@ -201,7 +207,14 @@ export function notebookSettings(ctx, nb, opts = {}) {
       break;
   }
   return {
-    ...(credentialsFor(config, nb)
+    ...(bearer ? {
+      bearer: {
+        kind: nb.key, connectionId: /** @type {string} */ (connectionId),
+        artifactId: /** @type {string} */ (connection?.probeNotebookId),
+        tenantId: user.tenantId, clientId: /** @type {string} */ (config.app.appId),
+      },
+    } : {}),
+    ...(credentialsFor(config, nb) && !bearer
       ? {
           tenantId: user.tenantId,
           clientId: config.app.appId,
@@ -209,8 +222,12 @@ export function notebookSettings(ctx, nb, opts = {}) {
         }
       : {}),
     parameters: nb.parameters,
-    ...(Object.keys(values).length ? { values } : {}),
-    ...(Object.keys(expressions).length ? { expressions } : {}),
+    ...(Object.keys(values).length || (bearer && nb.credentials) ? {
+      values: { ...values, ...(bearer && nb.credentials ? { TENANT_ID: user.tenantId, CLIENT_ID: /** @type {string} */ (config.app.appId) } : {}) },
+    } : {}),
+    ...(Object.keys(expressions).length || (bearer && nb.credentials) ? {
+      expressions: { ...expressions, ...(bearer && nb.credentials ? { CLIENT_SECRET: 'None' } : {}) },
+    } : {}),
     ...(Object.keys(secrets).length ? { secrets } : {}),
     ...(patches.length ? { patches } : {}),
     lakehouse: {

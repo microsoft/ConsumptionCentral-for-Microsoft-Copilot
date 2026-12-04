@@ -82,9 +82,8 @@ export const liveColumns = {
         "[Sessions]",
         "[Sessions Per User Per Week]",
     ],
-    // The demo tenant has no Cowork sessions, so these were captured by
-    // running the same Task Category → Task Breakdown rollup with the Everyone
-    // measures; the Cowork query itself was confirmed to run live.
+    // Cowork uses the same Task Category → Task Breakdown column contract
+    // as the Everyone rollup.
     leaderboardCoworkTasks: [
         "Chat + Agent Interactions (Audit Logs)[Task Breakdown Group]",
         "Chat + Agent Interactions (Audit Logs)[Task Breakdown Category]",

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { permissionsFor } from '../src/catalog.js';
 import { help, parseCli, routeFromFlags } from '../src/cli.js';
-import { emptyConfig } from '../src/config.js';
+import { emptyConfig, newConfig } from '../src/config.js';
 import { HttpError } from '../src/http.js';
 import { preview, runCommand } from '../src/install.js';
 import { PRODUCT } from '../src/product.js';
@@ -71,6 +71,14 @@ test('target: two routes, named as the installers agreed', () => {
   assert.equal(emptyConfig().target, 'fabric', 'a new record is on the Fabric route until asked');
   assert.equal(isPax(emptyConfig()), false);
   assert.equal(isPax(paxRecord()), true);
+});
+
+test('target: choosing PAX interactively does not inherit the new Fabric API profile', async () => {
+  const { ctx } = routeCtx(newConfig(), { answers: ['pax'] });
+  assert.equal(await askTarget(ctx), 'pax');
+  assert.equal(ctx.config.apiOnly, undefined);
+  assert.equal(ctx.config.dataSources.costManagement, 'skip');
+  assert.equal(ctx.config.dataSources.coworkCredits, 'csv');
 });
 
 test('CC: target: the setup page names the two routes as target.js does', () => {
@@ -289,7 +297,7 @@ test('help: both routes, the route flag and the PAX commands, and never the reti
   const text = help();
   for (const name of Object.values(ROUTE_NAMES)) assert.ok(text.includes(name), name);
   assert.match(text, /--target <target>\s+The route, fabric or pax\./);
-  assert.match(text, /\n {2}deploy-app {7}PAX: deploy the app/);
+  assert.match(text, /\n {2}deploy-app {7}Deploy this install's app \(Fabric: model-backed; PAX: CSV-backed\)/);
   assert.match(text, /--environment-id <id>/);
   assert.match(text, /--folder <path>/);
   assert.match(text, /--accept-drop {8}With run: read the user directory now and publish the org file even when\n/);
@@ -298,9 +306,9 @@ test('help: both routes, the route flag and the PAX commands, and never the reti
   assert.doesNotMatch(text, /Value ?Lens|Analytics Hub|Agent Evaluator/i, 'this installer is Consumption Central only');
 });
 
-test('runCommand: deploy-app is the PAX route\'s; upload --run is the Fabric route\'s', async () => {
+test('runCommand: Fabric deploy-app needs its model; upload --run is the Fabric route\'s', async () => {
   const fabric = fakeCtx();
-  await assert.rejects(runCommand(fabric.ctx, 'deploy-app', { wait: true }), /^Error: deploy-app is for the No Fabric: SharePoint \+ PAX route\. On the Fabric route the installer sets up the report, not the app\.$/);
+  await assert.rejects(runCommand(fabric.ctx, 'deploy-app', { wait: true }), /Deploy the Fabric semantic model before deploying its app/);
 
   const pax = fakeCtx({ config: paxRecord() });
   delete pax.config.fabric.lakehouseId;

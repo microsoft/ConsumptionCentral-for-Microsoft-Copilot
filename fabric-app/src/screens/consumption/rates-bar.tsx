@@ -10,6 +10,7 @@ import { FilterMenu } from "@/components/filter-menu";
 import { TermsForm, type TermField } from "@/components/terms-form";
 import { useCommercialTerms } from "@/hooks/commercial-terms.context";
 import { cn } from "@/lib/utils";
+import { azureEnabled, studioReportsEnabled } from "@/lib/runtime-config";
 import { hasCommercialTerms, type BudgetKey, type CommercialTermKey } from "@/queries/consumption";
 import { SMALL } from "./data";
 
@@ -42,18 +43,22 @@ const BUDGETS: readonly { key: BudgetKey; label: string }[] = [
     { key: "budgetAzure", label: "Azure" },
 ];
 
-function budgetSummary(count: number): string {
+function budgetSummary(count: number, total: number): string {
     if (count === 0) return "Not set";
-    return count === BUDGETS.length ? "All set" : `${count} of ${BUDGETS.length} set`;
+    return count === total ? "All set" : `${count} of ${total} set`;
 }
 
 /** Monthly budgets per product, for the budget runway, saved with the rates. */
 function BudgetsMenu({ azureCurrency }: { azureCurrency: string | undefined }) {
     const { status, saved } = useCommercialTerms();
-    const count = BUDGETS.filter((budget) => saved?.[budget.key] !== undefined).length;
+    const reports = studioReportsEnabled();
+    const azure = azureEnabled();
+    const budgets = useMemo(() => BUDGETS.filter((budget) =>
+        budget.key === "budgetCowork" || (budget.key === "budgetStudio" ? reports : azure)), [reports, azure]);
+    const count = budgets.filter((budget) => saved?.[budget.key] !== undefined).length;
     const fields = useMemo<TermField[]>(
         () =>
-            BUDGETS.map((budget) => ({
+            budgets.map((budget) => ({
                 key: budget.key,
                 label: budget.label,
                 hint:
@@ -64,12 +69,12 @@ function BudgetsMenu({ azureCurrency }: { azureCurrency: string | undefined }) {
                           : "$ a month",
                 inputMode: "decimal",
             })),
-        [azureCurrency],
+        [azureCurrency, budgets],
     );
     return (
         <FilterMenu
             label="Monthly budgets"
-            summary={status === "loading" ? "Loading…" : budgetSummary(count)}
+            summary={status === "loading" ? "Loading…" : budgetSummary(count, budgets.length)}
             active={count > 0}
             panelClassName="w-[320px]"
         >
@@ -94,6 +99,7 @@ function BudgetsMenu({ azureCurrency }: { azureCurrency: string | undefined }) {
  * on the other destinations.
  */
 export function RatesBar({ azureCurrency }: { azureCurrency?: string }) {
+    const reports = studioReportsEnabled();
     const { status, saved, model } = useCommercialTerms();
     const overridden = hasCommercialTerms(saved ?? undefined);
     const summary = status === "loading" ? "Loading…" : overridden ? "Set in this app" : "From the model";
@@ -111,12 +117,12 @@ export function RatesBar({ azureCurrency }: { azureCurrency?: string }) {
                 return {
                     key: field.key,
                     label: field.label,
-                    hint: `${field.hint}. Model: ${formatTerm(modelValue, field.unit)}`,
+                    hint: `${field.key === "creditRate" && !reports ? "$ per credit, for Cowork and Work IQ" : field.hint}. Model: ${formatTerm(modelValue, field.unit)}`,
                     placeholder: modelValue === undefined ? undefined : String(modelValue),
                     inputMode: field.unit === "rate" ? "decimal" : "numeric",
                 };
             }),
-        [model],
+        [model, reports],
     );
 
     return (

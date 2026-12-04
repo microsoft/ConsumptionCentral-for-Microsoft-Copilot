@@ -1,0 +1,12 @@
+EVALUATE
+VAR Latest = MAX('Studio Entitlement Snapshot'[Snapshot Date])
+RETURN
+SELECTCOLUMNS(
+    FILTER('Studio Entitlement Snapshot', 'Studio Entitlement Snapshot'[Snapshot Date] = Latest),
+    "Snapshot Date", 'Studio Entitlement Snapshot'[Snapshot Date],
+    "Entitled Credits", 'Studio Entitlement Snapshot'[Entitled Credits],
+    "Prepaid Consumed", 'Studio Entitlement Snapshot'[Prepaid Consumed],
+    "PAYG Consumed", 'Studio Entitlement Snapshot'[PAYG Consumed],
+    "Consumption Updated", 'Studio Entitlement Snapshot'[Consumption Updated],
+    "Status", 'Studio Entitlement Snapshot'[Status]
+)

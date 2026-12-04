@@ -86,6 +86,13 @@ Where a video differs from the written steps, follow the steps.
 
 ## Before you start
 
+**New Fabric installs use app-registration APIs by default**, without Viva Insights or CSV
+exports. Start with [API-only prerequisites and setup](installer/README.md#api-only-fabric-setup-no-viva-insights).
+Graph credit APIs are the core; Azure and directory APIs require separate permissions.
+Delegated Studio reports are a separate opt-in, not a dashboard prerequisite. The export,
+Viva-identification and older app requirements below apply to the legacy/manual paths, not
+automatically to this API-backed Fabric app.
+
 - [ ] <a id="viva-identification-before-setup"></a>**Recommended: turn on Viva identification first**
   for department breakdowns and per-person cross-product spend. A **Global Administrator or
   AI Administrator** opens **Microsoft 365 admin center → Settings → Org settings →

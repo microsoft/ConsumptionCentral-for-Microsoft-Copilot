@@ -59,8 +59,7 @@ export const NOTEBOOK_RULES = [
   { key: 'azureAi', when: (ds) => ds.azureAi === 'api' },
   { key: 'costManagement', when: (ds) => ds.costManagement === 'api' },
   { key: 'studioConsumption', when: (ds) => ds.studioCredits !== 'skip' },
-  // Always: it writes the Viva tables the model reads, empty until the first export or Dataflow run.
-  { key: 'vivaConsumption', when: () => true },
+  { key: 'vivaConsumption', when: (ds) => ds.coworkCredits !== 'skip' || ds.coworkTasks !== 'skip' },
   { key: 'github', when: (ds) => ds.github === 'csv' },
   { key: 'githubApi', when: (ds) => ds.github === 'api' },
   {

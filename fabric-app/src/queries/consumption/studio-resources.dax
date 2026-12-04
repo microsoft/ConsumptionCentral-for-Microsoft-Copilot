@@ -1,0 +1,33 @@
+EVALUATE
+VAR _credits =
+    CALCULATE(
+        [Studio Consumed Credits (Agent)],
+        KEEPFILTERS('Credit Consumption (Agent)'[Product] = "Copilot Studio")
+    )
+VAR _all =
+    SELECTCOLUMNS(
+        FILTER(
+            SUMMARIZECOLUMNS(
+                'Credit Consumption (Agent)'[Agent_Id],
+                'Credit Consumption (Agent)'[Agent_Name],
+                TREATAS({"Copilot Studio"}, 'Credit Consumption (Agent)'[Product]),
+                "@Credits", [Studio Consumed Credits (Agent)],
+                "@Billable", [Total Billed Credits],
+                "@Cost", [Billable Credit Cost (Agent)]
+            ),
+            NOT ISBLANK([@Credits])
+        ),
+        "Agent", COALESCE('Credit Consumption (Agent)'[Agent_Name], 'Credit Consumption (Agent)'[Agent_Id], "Not recorded"),
+        "Resource ID", 'Credit Consumption (Agent)'[Agent_Id],
+        "Credits Used", [@Credits],
+        "Credit Share", DIVIDE([@Credits], _credits),
+        "Billable Credits", [@Billable],
+        "Estimated Cost", [@Cost]
+    )
+VAR _total = COUNTROWS(_all)
+RETURN
+    ADDCOLUMNS(
+        TOPN(1000, _all, [Credits Used], DESC, [Agent], ASC, [Resource ID], ASC),
+        "Total", _total
+    )
+ORDER BY [Credits Used] DESC, [Agent] ASC, [Resource ID] ASC

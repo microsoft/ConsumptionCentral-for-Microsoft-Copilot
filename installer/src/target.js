@@ -8,6 +8,7 @@
 import { COST_MANAGEMENT_READ_ALL, permissionsFor } from './catalog.js';
 import { PRODUCT } from './product.js';
 import { paxHostOf } from './steps/pax/local.js';
+import { defaultDataSources } from './uploads.js';
 
 /** @typedef {import('./config.js').InstallConfig} InstallConfig */
 /** @typedef {'fabric' | 'pax'} Target */
@@ -147,6 +148,10 @@ export async function askTarget(ctx, settled = settledRoute(ctx.config) ?? null)
       const selected = await choose();
       const problem = selected === 'pax' && paxHostProblem(paxHostOf(ctx));
       if (ui.web && problem) { ui.warn(problem); continue; }
+      if (selected === 'pax' && config.apiOnly) {
+        delete config.apiOnly;
+        config.dataSources = defaultDataSources();
+      }
       config.target = selected;
       break;
     }

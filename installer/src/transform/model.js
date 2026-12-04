@@ -4,7 +4,9 @@
  * Fabric: the template's own model, with its parameters filled in.
  */
 import { readFileSync } from 'node:fs';
-import { addCopilotPaygSpend } from './payg.js';
+import { addCopilotPaygSpend, fixStudioPaygAttribution } from './payg.js';
+import { addStudioSnapshot } from './studio-snapshot.js';
+import { useStudioReportDaily } from './studio-daily.js';
 import { readZipEntry } from './zip.js';
 
 /**
@@ -135,6 +137,7 @@ export function mParameter(model, name) {
  * @property {string} server  The Lakehouse's SQL analytics endpoint.
  * @property {string} database  The Lakehouse name.
  * @property {Record<string, number>} [prices]  Number parameters to set, by name (see prices.js). The rest keep the template's values.
+ * @property {boolean} [studioReports]  Use dated API report detail, not the latest monthly export snapshot.
  */
 
 /**
@@ -150,6 +153,9 @@ export function buildModel(template, settings) {
   setMParameter(model, 'LakehouseName', settings.database);
   for (const [name, value] of Object.entries(settings.prices ?? {})) setMNumberParameter(model, name, value);
   addCopilotPaygSpend(model);
+  fixStudioPaygAttribution(model);
+  addStudioSnapshot(model);
+  if (settings.studioReports) useStudioReportDaily(model);
   return { compatibilityLevel: template.compatibilityLevel, model };
 }
 
