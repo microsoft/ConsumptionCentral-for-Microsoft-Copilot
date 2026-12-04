@@ -114,8 +114,7 @@ test('the defaults: the router, Studio and Viva, then the status record', () => 
 
 test('a source that is switched off is skipped over', () => {
   assert.deepEqual(deps(build({ studioCredits: 'skip', coworkCredits: 'skip' })), {
-    Run_Consumption_Viva: [],
-    Record_Load_Status: ['Run_Consumption_Viva:Completed|Skipped'],
+    Record_Load_Status: [],
   });
   assert.deepEqual(deps(build({ azureAi: 'api', studioCredits: 'skip' })), {
     Run_Upload_Router: [],
@@ -235,6 +234,7 @@ test('whichever sources are on: one step at a time, every notebook in one sessio
   assert.equal(choices.length, 324);
   for (const dataSources of choices) {
     for (const extra of [{}, { modelId: 'model-1' }, { coworkDataflowId: 'df-1' }, { modelId: 'model-1', coworkDataflowId: 'df-1' }]) {
+      if ('coworkDataflowId' in extra && dataSources.coworkCredits === 'skip' && dataSources.coworkTasks === 'skip') continue;
       const doc = buildPipeline(catalog, { workspaceId: WS, notebookIds: ids, dataSources, ...extra });
       const label = JSON.stringify({ dataSources, ...extra });
       const acts = doc.properties.activities;

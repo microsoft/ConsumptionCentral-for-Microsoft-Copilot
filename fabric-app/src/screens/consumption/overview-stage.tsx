@@ -11,7 +11,7 @@ import type { DataTable } from "@microsoft/fabric-visuals-core";
 import { stageAnchor } from "@/components/destinations";
 import { KpiCard, KpiStat } from "@/components/kpi-card";
 import { NotFilteredHint } from "@/components/not-filtered-hint";
-import { QueryLoading } from "@/components/query-states";
+import { QueryError, QueryLoading } from "@/components/query-states";
 import { Section } from "@/components/section";
 import { SegmentedControl } from "@/components/segmented-control";
 import { useFilterContext } from "@/hooks/filter.context";
@@ -33,6 +33,7 @@ import {
     consumptionByProduct,
     consumptionDates,
     consumptionNotes,
+    consumptionSources,
     currencyPrefix,
     isFullCoverage,
     isoDate,
@@ -42,6 +43,7 @@ import {
 import { CREDIT_CURRENCY, moneyCell, SMALL, useConsumptionSummary, useConsumptionTable, type TableResult } from "./data";
 import { PRODUCT_COST_CREDITS_ONLY, PRODUCT_COST_SAME_CURRENCY } from "./headlines";
 import { ChartPanel, NoteCard, Panel } from "@/components/report-panels";
+import { withSourceCoverage } from "./source-coverage";
 
 type OverviewPreset = Exclude<DatePreset, "custom">;
 
@@ -131,7 +133,18 @@ export function OverviewStage() {
 
     const notes = useConsumptionSummary(consumptionNotes(), extra);
     const byProductSource = consumptionByProduct();
-    const byProduct = useConsumptionTable(byProductSource, extra);
+    const sourceCounts = useConsumptionSummary(consumptionSources());
+    const rawProduct = useConsumptionTable(byProductSource, extra);
+    const coveredTable = useMemo(
+        () => rawProduct.table && sourceCounts.row ? withSourceCoverage(rawProduct.table, sourceCounts.row) : undefined,
+        [rawProduct.table, sourceCounts.row],
+    );
+    const byProduct: TableResult = {
+        ...rawProduct,
+        table: coveredTable,
+        error: rawProduct.error ?? sourceCounts.error,
+        isLoading: rawProduct.isLoading || !sourceCounts.loaded,
+    };
     const productTable = useMemo(() => (byProduct.table ? withCoverage(byProduct.table) : undefined), [byProduct.table]);
     const figures = useMemo(() => productFigures(byProduct.table), [byProduct.table]);
 
@@ -177,7 +190,7 @@ export function OverviewStage() {
         <Section
             id={stageAnchor("consumption-overview")}
             title="All products"
-            description="Where credit spend is going: each product's credits and cost over the same dates, as billed: credits in US dollars, Azure in its billing currency."
+            description="Each product's dated credits and cost over the same dates. Credit costs are estimates in US dollars; Azure costs use its billing currency. Missing sources are unknown, not zero."
             actions={
                 !barRange && presetOptions.length > 1 ? (
                     <SegmentedControl label="Date" options={presetOptions} value={preset} onChange={setPreset} />
@@ -196,6 +209,7 @@ export function OverviewStage() {
                 )
             )}
             <NotFilteredHint from={[byProduct.notFilteredBy, notes.notFilteredBy]} />
+            {notes.error !== undefined && <QueryError message={notes.error} onRetry={notes.refetch} />}
 
             {byProduct.error === undefined &&
                 (byProduct.table === undefined ? (
@@ -217,11 +231,11 @@ export function OverviewStage() {
                             detail={<KpiStat label="Cost" value={studio?.cost} format="money" prefix={CREDIT_CURRENCY} />}
                         />
                         <KpiCard
-                            label="Azure AI Foundry cost"
+                            label="Azure cost"
                             value={azure?.cost}
                             format="money"
                             prefix={azurePrefix}
-                            detail={azureCurrency ? `Billed in ${azureCurrency}, per token` : "Billed per token"}
+                            detail={azureCurrency ? `Azure billing currency: ${azureCurrency}` : "Azure billing source"}
                         />
                     </div>
                 ))}

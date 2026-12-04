@@ -186,7 +186,7 @@ test('notebooksFor deploys each notebook for the modes in the design table, for 
     azureAi: (d) => d.azureAi === 'api',
     costManagement: (d) => d.costManagement === 'api',
     studioConsumption: (d) => d.studioCredits !== 'skip',
-    vivaConsumption: () => true,
+    vivaConsumption: (s) => s.coworkCredits !== 'skip' || s.coworkTasks !== 'skip',
     github: (d) => d.github === 'csv',
     githubApi: (d) => d.github === 'api',
     commercialTerms: (d) => d.commercialTerms === 'api',
@@ -225,7 +225,7 @@ test('notebooksFor: the defaults, every API, and Cowork task exports alone', () 
   const tasksOnly = ds({ coworkCredits: 'skip', studioCredits: 'skip', coworkTasks: 'csv' });
   assert.deepEqual(keys(notebooksFor(catalog, tasksOnly)), ['vivaConsumption', 'loadStatus']);
   const nothing = /** @type {DataSourceModes} */ (Object.fromEntries(DATA_SOURCES.map((s) => [s.id, 'skip'])));
-  assert.deepEqual(keys(notebooksFor(catalog, nothing)), ['vivaConsumption', 'loadStatus']);
+  assert.deepEqual(keys(notebooksFor(catalog, nothing)), ['loadStatus']);
 });
 
 test('the pipeline runs every deployed notebook but Commercial terms, which the installer runs once', () => {

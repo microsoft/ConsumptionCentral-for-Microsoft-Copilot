@@ -7,6 +7,7 @@ import {
 } from '../src/steps/plan.js';
 import { COWORK_TASKS_DIR, UPLOAD_DIR } from '../src/uploads.js';
 import { fakeCtx, fakeUi } from './fakes.js';
+import { ensureIdentity } from '../src/steps/identity.js';
 
 const SUB_PAYG = '00000000-0000-0000-0000-00000000000a';
 const SUB_AI = '00000000-0000-0000-0000-00000000000b';
@@ -20,6 +21,16 @@ const SCOPE_QUESTION = 'Which billing scope should it read the credit rate from?
 
 /** @type {import('../src/steps/plan.js').Preflight} */
 const PRE = { capacities: [], subscriptions: [], roles: [], canConsent: true, canCreateApps: true };
+
+test('API-only setup never defaults or falls back to inline notebook secrets', async () => {
+  const { ctx, config } = fakeCtx();
+  config.apiOnly = true;
+  config.keyVault = { secretName: 'private-test' };
+  assert.equal(defaultsToNoVault(ctx), false);
+  config.keyVault.mode = 'notebook';
+  await assert.rejects(plan(ctx, PRE), /secure credential storage/);
+  await assert.rejects(ensureIdentity(ctx, { canConsent: false }), /secure credential storage/);
+});
 
 /**
  * A new install: nothing deployed, no app registration and no vault yet.

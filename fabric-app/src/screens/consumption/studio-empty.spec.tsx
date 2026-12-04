@@ -17,13 +17,14 @@ describe("Copilot Studio empty states", () => {
         for (const state of [studioTotalsEmpty(true), studioDailyEmpty(true)]) {
             expect(state.title).not.toMatch(NO_USAGE);
             expect(state.description).toMatch(/user snapshot has Copilot Studio credits/);
-            expect(state.description).toMatch(/Repair or change/);
+            expect(state.description).toMatch(/tenant entitlement/);
         }
     });
 
-    it("keeps the no-credits wording when nothing has loaded", () => {
-        expect(studioTotalsEmpty(false).title).toBe("No Copilot Studio credits");
-        expect(studioDailyEmpty(false).title).toBe("No daily credits");
+    it("does not claim zero usage when nothing has loaded", () => {
+        expect(studioTotalsEmpty(false).title).toBe("No Copilot Studio consumption loaded");
+        expect(studioDailyEmpty(false).title).toBe("No daily consumption loaded");
+        expect(studioTotalsEmpty(false).description).toMatch(/not evidence of zero usage/);
     });
 
     it("explains how to get the per-agent export, with a link", () => {

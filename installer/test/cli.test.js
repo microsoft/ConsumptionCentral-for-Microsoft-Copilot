@@ -11,6 +11,27 @@ const SOURCES = 'coworkCredits, coworkTasks, studioCredits, github, azureAi, org
 /** Parses as if outside Azure Cloud Shell, whatever this machine's environment. @param {string[]} argv */
 const cli = (...argv) => parseCli(argv, {});
 
+test('API-only starts with Graph, no Viva or CSV, persists, and accepts independently authorised APIs', () => {
+  const config = emptyConfig();
+  const args = cli('--api-only', '--data', 'studioCredits=reports,orgData=api');
+  applyDataFlags(config, args);
+  assert.equal(config.apiOnly, true);
+  assert.equal(config.dataSources.costManagement, 'api');
+  assert.equal(config.dataSources.coworkCredits, 'skip');
+  assert.equal(config.dataSources.coworkTasks, 'skip');
+  assert.equal(config.dataSources.studioCredits, 'reports');
+  assert.equal(config.dataSources.orgData, 'api');
+  assert.equal(config.dataSources.azureAi, 'skip');
+  for (const extra of [
+    ['--csv', 'export.csv'], ['--data', 'coworkCredits=api'], ['--data', 'coworkTasks=csv'],
+    ['--data', 'github=csv'], ['--viva-query', '00000000-0000-0000-0000-000000000001'],
+  ]) assert.throws(() => cli('--api-only', ...extra), /API|api-only/);
+  assert.throws(() => cli('update', '--api-only'), /goes with install or preview/);
+  assert.throws(() => cli('--api-only', '--target', 'pax'), /Fabric route/);
+  assert.throws(() => cli('--api-only', '--no-key-vault'), /secure credential storage/);
+  assert.throws(() => cli('--api-only', '--secret-in-notebook'), /secure credential storage/);
+});
+
 test('cli: --github-enterprise and --billing-scope go with install or preview, trimmed', () => {
   const args = cli('--github-enterprise', '  contoso  ', '--billing-scope', ` /subscriptions/${SUB}// `);
   assert.equal(args.command, 'install');

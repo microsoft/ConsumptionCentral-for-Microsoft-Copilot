@@ -24,12 +24,42 @@
 // See README.md, "Deploy", for every option.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const FABRIC_API = "https://api.fabric.microsoft.com";
+const FABRIC_APP_ITEM_TYPE = "AppBackend";
+
+class DeploymentVerificationError extends Error {}
+
+function verificationReason(error) {
+    if (error instanceof DeploymentVerificationError) return error.message;
+    // Error messages can contain private URLs or credentials; expose only machine error codes.
+    const candidates = [error, error?.cause, ...(Array.isArray(error?.cause?.errors) ? error.cause.errors : [])];
+    const codes = [...new Set(candidates.map((entry) => entry?.code).filter((code) =>
+        typeof code === "string" && /^(?:UND_ERR_[A-Z_]+|ERR_[A-Z_]+|E[A-Z_]+|CERT_[A-Z_]+|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_[A-Z_]+)$/.test(code),
+    ))].slice(0, 4);
+    return `Readback failed${codes.length ? ` (${codes.join(", ")})` : ""}. Check API connectivity/proxy/DNS/TLS and the saved private deployment record.`;
+}
+
+function postDeploymentFailure(error, { workspaceId, appName, stateDirectory, expected, deployed }) {
+    const appId = expected?.itemId ?? deployed?.itemId;
+    const target = appId
+        ? `Core GET ${FABRIC_API}/v1/workspaces/${workspaceId}/items/${appId}; verify displayName ${JSON.stringify(appName)} and type ${FABRIC_APP_ITEM_TYPE}.`
+        : "Read the saved private deployment registry to recover the app ID, then Core GET that exact ID and verify its name and type.";
+    const retry = appId ? ` If further deployment is genuinely needed, use --app-id ${appId}, not a fresh create.` : "";
+    return new Error(
+        `Rayfin completed, but post-deployment verification failed. App deployment remains pending; no completed result was written. ` +
+        `${verificationReason(error)} Workspace: ${workspaceId}; recorded app ID: ${appId ?? "unconfirmed"}. ` +
+        `Recovery record: ${join(stateDirectory, ".deployments.json")} (private; may contain credentials). ` +
+        `${target} Do not retry creation or delete any item.${retry}`,
+        { cause: error },
+    );
+}
+
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Each variant's item: never the id `valuelens`, which an older app uses. */
@@ -85,6 +115,9 @@ export function parseArgs(argv) {
             case "--data-agent": options.dataAgent = take(); break;
             case "--tenant": options.tenant = take(); break;
             case "--token": options.token = take(); break;
+            case "--app-name": options.appName = take(); break;
+            case "--app-id": options.appId = take(); break;
+            case "--output-json": options.outputJson = take(); break;
             case "--dry-run": case "-n": options.dryRun = true; break;
             case "--yes": case "-y": options.yes = true; break;
             case "--help": case "-h": options.help = true; break;
@@ -170,9 +203,26 @@ export function buildFabricConfig(existing, variant, models, dataAgent) {
 }
 
 /** rayfin.yml with the variant's item id and name. */
-export function variantRayfinYml(yml, variant) {
-    const { id, name } = VARIANTS[variant];
-    return yml.replace(/^id:.*$/m, `id: ${id}`).replace(/^name:.*$/m, `name: ${name}`);
+export function deploymentIdentity(variant, appName, workspaceId) {
+    if (appName === undefined) return { ...VARIANTS[variant], remoteName: VARIANTS[variant].id, stateKey: variant };
+    const name = appName.trim();
+    if (!name || name.length > 128 || /[\u0000-\u001f\u007f]/.test(name) || name.includes("${")) {
+        throw new Error("--app-name must be a non-empty display name of at most 128 characters, without control characters.");
+    }
+    const reserved = ["valuelens", ...Object.values(VARIANTS).flatMap((entry) => [entry.name.toLowerCase(), entry.id])];
+    if (reserved.includes(name.toLowerCase())) {
+        throw new Error("--app-name must differ from the original apps' display names.");
+    }
+    const key = createHash("sha256").update(`${variant}\0${workspaceId.toLowerCase()}\0${name.toLowerCase()}`).digest("hex").slice(0, 24);
+    // Rayfin uses config.id (not config.name) as the Fabric item's display name.
+    return { id: name, name, remoteName: name, products: VARIANTS[variant].products, stateKey: join(variant, "named", key) };
+}
+
+export function variantRayfinYml(yml, variant, identity = VARIANTS[variant]) {
+    const { id, name } = identity;
+    const named = identity.stateKey?.includes("named");
+    return yml.replace(/^id:.*$/m, () => `id: ${named ? JSON.stringify(id) : id}`)
+        .replace(/^name:.*$/m, () => `name: ${named ? JSON.stringify(name) : name}`);
 }
 
 const HELP = `Deploys the app into a Fabric workspace.
@@ -188,19 +238,24 @@ const HELP = `Deploys the app into a Fabric workspace.
   --model-workspace-id <guid>  Where --vl-model / --cc-model live, when not the target workspace.
   --data-agent <guid>        A Fabric data agent in the target workspace for the Ask page.
   --tenant <guid>            Entra tenant, when your account spans several.
-  --token <token>            A Fabric API token for finding the models (else FABRIC_TOKEN,
+  --token <token>            A Fabric API token for model discovery and app safety checks (else FABRIC_TOKEN,
                              your rayfin login, then the Azure CLI).
+  --app-name <name>          A distinct isolated app name, with separate deployment state.
+                             Never adopts an existing item by name.
+  --app-id <guid>            Explicit saved app ID to update; its workspace/name/type must match.
+  --output-json <path>       Write a credential-free result only after confirmed deployment.
+                             The path must not exist. Dry runs never write a result.
   --dry-run, -n              Find the models and preview \`rayfin up\` without deploying.
-  --yes, -y                  Accept rayfin's prompts. Several matching models then stop the
-                             deploy instead of asking which to use.
+  --yes, -y                  Accept prompts only for a verified saved app ID. Fresh creations
+                             cannot accept name-based reuse. Ambiguous model selection stops.
 `;
 
-async function rayfinToken(tenant) {
+async function rayfinToken(tenant, interactive = false) {
     const helper = join(ROOT, "node_modules", "@microsoft", "rayfin-cli", "dist", "utils", "resolve-workspace-name.js");
     if (!existsSync(helper)) return undefined;
     try {
         const { acquireFabricTokenForLookup } = await import(pathToFileURL(helper).href);
-        return (await acquireFabricTokenForLookup({ tenantId: tenant, interactive: false })) || undefined;
+        return (await acquireFabricTokenForLookup({ tenantId: tenant, interactive })) || undefined;
     } catch {
         return undefined;
     }
@@ -214,8 +269,9 @@ function azureCliToken(tenant) {
     return token || undefined;
 }
 
-async function fabricToken(options) {
-    return options.token ?? process.env.FABRIC_TOKEN ?? (await rayfinToken(options.tenant)) ?? azureCliToken(options.tenant);
+async function fabricToken(options, interactive = false) {
+    const token = options.token ?? process.env.FABRIC_TOKEN ?? (await rayfinToken(options.tenant)) ?? azureCliToken(options.tenant);
+    return token ?? (interactive ? rayfinToken(options.tenant, true) : undefined);
 }
 
 async function listSemanticModels(workspaceId, token) {
@@ -283,44 +339,151 @@ function readJson(path) {
     }
 }
 
+export function recordedDeployment(path, workspaceId) {
+    if (!existsSync(path)) return undefined;
+    let registry;
+    try {
+        registry = JSON.parse(readFileSync(path, "utf8"));
+    } catch (error) {
+        throw new DeploymentVerificationError("The private deployment registry could not be read as valid JSON; preserve it for inspection.", { cause: error });
+    }
+    if (!registry?.deployments || typeof registry.deployments !== "object" || Array.isArray(registry.deployments)) {
+        throw new DeploymentVerificationError("Invalid deployment registry; restore its original record before deploying.");
+    }
+    const records = Object.values(registry.deployments).map((entry) => ({
+        itemId: entry?.fabricItemId ?? entry?.itemId,
+        workspaceId: entry?.fabricWorkspaceId ?? entry?.workspaceId,
+        tenantId: entry?.fabricTenantId ?? entry?.tenantId,
+        appUrl: entry?.fabricDeepLink,
+    }));
+    if (records.some((record) => !GUID.test(record.workspaceId ?? "") || !GUID.test(record.itemId ?? "")
+        || (record.tenantId != null && !GUID.test(record.tenantId)))) {
+        throw new DeploymentVerificationError("Invalid deployment identity in registry; refusing to create a replacement.");
+    }
+    const matches = records.filter((record) => record.workspaceId.toLowerCase() === workspaceId.toLowerCase());
+    if (new Set(matches.map((record) => record.itemId.toLowerCase())).size > 1
+        || new Set(matches.map((record) => record.tenantId?.toLowerCase()).filter(Boolean)).size > 1) {
+        throw new DeploymentVerificationError("Conflicting deployment records target this workspace; refusing to guess.");
+    }
+    return matches.find((record) => record.appUrl) ?? matches[0];
+}
+
+/** Never adopt by name, or let Rayfin replace an item whose recorded identity has gone stale. */
+export function checkDeploymentTarget(items, name, record) {
+    const matches = items.filter((item) => item.type === FABRIC_APP_ITEM_TYPE && item.displayName?.trim().toLowerCase() === name.toLowerCase());
+    if (matches.length > 1) throw new DeploymentVerificationError("Several code-first apps have this app name; refusing to choose an identity.");
+    if (!record) {
+        if (matches.length) throw new DeploymentVerificationError("An item already has this app name, but no matching deployment record exists. Choose a distinct --app-name; the original is untouched.");
+        return "create";
+    }
+    const item = items.find((candidate) => candidate.id?.toLowerCase() === record.itemId.toLowerCase());
+    if (!item || item.type !== FABRIC_APP_ITEM_TYPE || matches[0]?.id !== item.id) {
+        throw new DeploymentVerificationError("The recorded app no longer matches this name, type, or workspace. Refusing to replace or adopt an item.");
+    }
+    return "update";
+}
+
+async function listWorkspaceItems(workspaceId, token) {
+    const items = [];
+    let url = `${FABRIC_API}/v1/workspaces/${workspaceId}/items`;
+    const visited = new Set();
+    while (url) {
+        const next = new URL(url);
+        if (next.origin !== FABRIC_API || !next.pathname.startsWith(`/v1/workspaces/${workspaceId}/items`) || visited.has(next.href)) {
+            throw new DeploymentVerificationError("Unsafe or repeated workspace-item continuation URL.");
+        }
+        visited.add(next.href);
+        let response;
+        try {
+            response = await fetch(next, { headers: {
+                Authorization: `Bearer ${token}`,
+                "x-ms-fabric-skill": "semantic-model-authoring",
+            } });
+        } catch (error) {
+            throw new DeploymentVerificationError(`Fabric workspace-item GET failed. ${verificationReason(error)}`, { cause: error });
+        }
+        if (!response.ok) {
+            const advice = [401, 403].includes(response.status) ? " Check token validity, tenant identity and workspace permissions." : "";
+            throw new DeploymentVerificationError(`Fabric workspace-item GET failed: HTTP ${response.status}.${advice}`);
+        }
+        let body;
+        try {
+            body = await response.json();
+        } catch (error) {
+            throw new DeploymentVerificationError("Fabric workspace-item GET returned invalid JSON.", { cause: error });
+        }
+        if (!Array.isArray(body?.value)) throw new DeploymentVerificationError("Workspace item listing returned an invalid response.");
+        items.push(...body.value);
+        url = body.continuationUri;
+    }
+    return items;
+}
+
+function safeAppUrl(record) {
+    if (!record?.appUrl) return null;
+    let url;
+    try {
+        url = new URL(record.appUrl);
+    } catch (error) {
+        throw new DeploymentVerificationError("Deployment record contains an invalid app URL.", { cause: error });
+    }
+    if (url.protocol !== "https:" || !["app.fabric.microsoft.com", "msit.fabric.microsoft.com", "app.powerbi.com"].includes(url.hostname)
+        || url.username || url.password || url.port
+        || url.pathname.toLowerCase() !== `/groups/${record.workspaceId}/appbackends/${record.itemId}`.toLowerCase()) {
+        throw new DeploymentVerificationError("Deployment record contains an untrusted app URL.");
+    }
+    url.search = "";
+    url.hash = "";
+    if (GUID.test(record.tenantId ?? "")) url.searchParams.set("ctid", record.tenantId);
+    return url.href;
+}
+
 /** Puts `variant`'s deployment record in rayfin/ and returns a function that files it away again. */
-function swapInState(variant, dryRun) {
-    const rayfinDir = join(ROOT, "rayfin");
-    const store = join(rayfinDir, ".variants", variant);
+function swapInState(variant, dryRun, identity, root) {
+    const rayfinDir = join(root, "rayfin");
+    const store = join(rayfinDir, ".variants", identity.stateKey);
     const saved = new Map(STATE_FILES.map((file) => [file, existsSync(join(rayfinDir, file)) ? readFileSync(join(rayfinDir, file)) : undefined]));
     // `rayfin up` refreshes .env.local from the variant's record; local dev keeps its own.
-    const envLocal = join(ROOT, ".env.local");
+    const envLocal = join(root, ".env.local");
     const envLocalBefore = existsSync(envLocal) ? readFileSync(envLocal) : undefined;
     const ymlPath = join(rayfinDir, "rayfin.yml");
     const yml = readFileSync(ymlPath, "utf8");
 
-    for (const file of STATE_FILES) {
-        const kept = join(store, file);
-        if (existsSync(kept)) copyFileSync(kept, join(rayfinDir, file));
-        else rmSync(join(rayfinDir, file), { force: true });
-    }
-    writeFileSync(ymlPath, variantRayfinYml(yml, variant));
-
-    return () => {
-        if (!dryRun) {
-            mkdirSync(store, { recursive: true });
-            for (const file of STATE_FILES) {
-                if (existsSync(join(rayfinDir, file))) copyFileSync(join(rayfinDir, file), join(store, file));
+    const restore = (persist = true) => {
+        try {
+            if (!dryRun && persist) {
+                mkdirSync(store, { recursive: true });
+                for (const file of STATE_FILES) {
+                    if (existsSync(join(rayfinDir, file))) copyFileSync(join(rayfinDir, file), join(store, file));
+                }
             }
+        } finally {
+            for (const [file, content] of saved) {
+                if (content === undefined) rmSync(join(rayfinDir, file), { force: true });
+                else writeFileSync(join(rayfinDir, file), content);
+            }
+            writeFileSync(ymlPath, yml);
+            if (envLocalBefore === undefined) rmSync(envLocal, { force: true });
+            else writeFileSync(envLocal, envLocalBefore);
         }
-        for (const [file, content] of saved) {
-            if (content === undefined) rmSync(join(rayfinDir, file), { force: true });
-            else writeFileSync(join(rayfinDir, file), content);
-        }
-        writeFileSync(ymlPath, yml);
-        if (envLocalBefore === undefined) rmSync(envLocal, { force: true });
-        else writeFileSync(envLocal, envLocalBefore);
     };
+    try {
+        for (const file of STATE_FILES) {
+            const kept = join(store, file);
+            if (existsSync(kept)) copyFileSync(kept, join(rayfinDir, file));
+            else rmSync(join(rayfinDir, file), { force: true });
+        }
+        writeFileSync(ymlPath, variantRayfinYml(yml, variant, identity));
+    } catch (error) {
+        restore(false);
+        throw error;
+    }
+    return restore;
 }
 
 /** Writes public/fabric.config.json and returns a function that puts back what was there. */
-function writeConfig(config) {
-    const path = join(ROOT, "public", "fabric.config.json");
+function writeConfig(config, root) {
+    const path = join(root, "public", "fabric.config.json");
     const before = existsSync(path) ? readFileSync(path) : undefined;
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, `${JSON.stringify(config, null, 4)}\n`);
@@ -330,23 +493,30 @@ function writeConfig(config) {
     };
 }
 
-function runRayfinUp(options, workspaceId, variant) {
+export function rayfinUpInvocation(options, workspaceId, savedItemId) {
     const args = ["rayfin", "up", "--workspace-id", workspaceId];
     if (options.tenant) args.push("--tenant", options.tenant);
     if (options.dryRun) args.push("--dry-run");
-    if (options.yes) args.push("--yes");
+    // --yes also accepts name-based adoption. Only a verified saved ID may be reused.
+    if (options.yes && savedItemId) args.push("--yes");
+    const stdio = !options.dryRun && !savedItemId ? ["ignore", "inherit", "inherit"] : "inherit";
+    return { args, stdio };
+}
+
+function runRayfinUp(options, workspaceId, variant, root, savedItemId) {
+    const { args, stdio } = rayfinUpInvocation(options, workspaceId, savedItemId);
     console.log(`\n> npx ${args.join(" ")}`);
     const result = spawnSync("npx", args, {
-        cwd: ROOT,
-        stdio: "inherit",
+        cwd: root,
+        stdio,
         shell: process.platform === "win32",
         env: { ...process.env, VITE_APP_VARIANT: variant },
     });
     return result.status ?? 1;
 }
 
-async function main() {
-    const options = parseArgs(process.argv.slice(2));
+export async function deployApp(options, dependencies = {}) {
+    const root = dependencies.root ?? ROOT;
     if (options.help) {
         console.log(HELP);
         return 0;
@@ -355,11 +525,12 @@ async function main() {
     if (!VARIANTS[variant]) throw new Error(`--variant must be vl, cc or both.\n\n${HELP}`);
     const workspaceId = options.workspaceId ?? workspaceIdFromUri(options.workspaceUri);
     if (!workspaceId || !GUID.test(workspaceId)) throw new Error("Pass the target workspace as --workspace-uri <url> or --workspace-id <guid>.");
-    for (const [flag, id] of [["--vl-model", options.vlModel], ["--cc-model", options.ccModel], ["--model-workspace-id", options.modelWorkspaceId], ["--data-agent", options.dataAgent]]) {
+    for (const [flag, id] of [["--vl-model", options.vlModel], ["--cc-model", options.ccModel], ["--model-workspace-id", options.modelWorkspaceId], ["--data-agent", options.dataAgent], ["--tenant", options.tenant], ["--app-id", options.appId]]) {
         if (id !== undefined && !GUID.test(id)) throw new Error(`${flag} must be a GUID.`);
     }
 
-    const { name, products } = VARIANTS[variant];
+    const identity = deploymentIdentity(variant, options.appName, workspaceId);
+    const { name, products } = identity;
     console.log(`Deploying ${name} to workspace ${workspaceId}${options.dryRun ? " (dry run)" : ""}.\nFinding the semantic models:`);
     const { found, missing } = await findModels(options, workspaceId, products);
     if (Object.keys(found).length === 0 || (variant !== "both" && missing.length > 0)) {
@@ -369,23 +540,97 @@ async function main() {
         console.log(`  The app will show ${MODEL_NAMES[Object.keys(found)[0]].label} only until it is redeployed with both.`);
     }
 
-    const existingPath = join(ROOT, "public", "fabric.config.json");
+    const existingPath = join(root, "public", "fabric.config.json");
     const dataAgent = options.dataAgent ? { workspaceId, itemId: options.dataAgent } : undefined;
-    const config = buildFabricConfig(readJson(existingPath), variant, found, dataAgent);
-    console.log(`\npublic/fabric.config.json:\n${JSON.stringify(config, null, 4)}`);
-
-    const restoreConfig = writeConfig(config);
-    const restoreState = swapInState(variant, options.dryRun);
+    const stateDirectory = join(root, "rayfin", ".variants", identity.stateKey);
+    const output = options.outputJson ? resolve(options.outputJson) : undefined;
+    let result;
+    const lockPath = join(root, "rayfin", ".deploy.lock");
+    const lock = openSync(lockPath, "wx");
+    let restoreConfig;
+    let restoreState;
     try {
-        return runRayfinUp(options, workspaceId, variant);
+        if (output) {
+            if (existsSync(output)) throw new Error("The --output-json path already exists. Choose a fresh result path.");
+            mkdirSync(dirname(output), { recursive: true });
+        }
+        const storedRecord = recordedDeployment(join(stateDirectory, ".deployments.json"), workspaceId);
+        if (options.appId && storedRecord && options.appId.toLowerCase() !== storedRecord.itemId.toLowerCase()) {
+            throw new Error("--app-id conflicts with this named app's saved deployment record. Nothing was deployed.");
+        }
+        const record = storedRecord ?? (options.appId ? { itemId: options.appId, workspaceId, tenantId: options.tenant } : undefined);
+        if (record?.tenantId && options.tenant && record.tenantId.toLowerCase() !== options.tenant.toLowerCase()) {
+            throw new Error("The recorded app belongs to a different tenant; nothing was deployed.");
+        }
+        let token;
+        const listItems = dependencies.listItems ?? listWorkspaceItems;
+        if (!options.dryRun) {
+            token = await (dependencies.getToken ?? ((opts) => fabricToken(opts, !opts.yes && process.stdin.isTTY && process.stdout.isTTY)))(options);
+            if (!token) throw new Error("A Fabric token is required to check for existing apps. Sign in with Rayfin or Azure CLI before deploying.");
+            try {
+                checkDeploymentTarget(await listItems(workspaceId, token), identity.remoteName, record);
+            } catch (error) {
+                throw new Error(`Preflight app verification failed before Rayfin was invoked; no app deployment was attempted. ${verificationReason(error)}`, { cause: error });
+            }
+        }
+        const config = buildFabricConfig(readJson(existingPath), variant, found, dataAgent);
+        console.log(`\npublic/fabric.config.json:\n${JSON.stringify(config, null, 4)}`);
+        restoreConfig = writeConfig(config, root);
+        restoreState = swapInState(variant, options.dryRun, identity, root);
+        if (!options.dryRun && options.appId && !storedRecord) {
+            writeFileSync(join(root, "rayfin", ".deployments.json"), JSON.stringify({
+                active: "installer-explicit-id",
+                deployments: { "installer-explicit-id": {
+                    fabricItemId: record.itemId, fabricWorkspaceId: workspaceId, fabricTenantId: options.tenant,
+                } },
+            }));
+        }
+        const code = (dependencies.runRayfin ?? runRayfinUp)(options, workspaceId, variant, root, record?.itemId);
+        if (code !== 0) throw new Error("Rayfin did not complete successfully. Inspect the saved deployment state before retrying; no automatic retry was made.");
+        if (!options.dryRun) {
+            let deployed;
+            try {
+                deployed = recordedDeployment(join(root, "rayfin", ".deployments.json"), workspaceId);
+                if (!deployed || (record && deployed.itemId.toLowerCase() !== record.itemId.toLowerCase())) {
+                    throw new DeploymentVerificationError("Rayfin's resulting app identity could not be confirmed. Inspect saved state before retrying.");
+                }
+                if (options.tenant && deployed.tenantId?.toLowerCase() !== options.tenant.toLowerCase()) {
+                    throw new DeploymentVerificationError("Rayfin returned a different tenant. Inspect saved state before retrying.");
+                }
+                checkDeploymentTarget(await listItems(workspaceId, token), identity.remoteName, deployed);
+                const url = safeAppUrl(deployed);
+                if (!url) throw new DeploymentVerificationError("Rayfin did not return a confirmed app URL. Inspect saved state before retrying.");
+                result = {
+                    workspaceId,
+                    modelId: (found.cc ?? found.vl).itemId,
+                    tenantId: deployed.tenantId ?? options.tenant ?? null,
+                    appId: deployed.itemId,
+                    appName: identity.remoteName,
+                    url,
+                    status: "completed",
+                };
+            } catch (error) {
+                throw postDeploymentFailure(error, { workspaceId, appName: identity.remoteName, stateDirectory, expected: record, deployed });
+            }
+        }
     } finally {
-        restoreState();
-        restoreConfig();
+        try {
+            restoreState?.();
+        } finally {
+            try {
+                restoreConfig?.();
+            } finally {
+                closeSync(lock);
+                rmSync(lockPath);
+            }
+        }
     }
+    if (output && result) writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+    return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-    main().then(
+    Promise.resolve().then(() => deployApp(parseArgs(process.argv.slice(2)))).then(
         (code) => process.exit(code),
         (error) => {
             console.error(`\n${error instanceof Error ? error.message : String(error)}`);

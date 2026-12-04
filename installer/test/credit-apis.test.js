@@ -12,7 +12,7 @@ import { refreshConfig, RUNNER_DIR } from '../src/steps/pax/local.js';
 import { notebookSettings } from '../src/steps/notebook-settings.js';
 import { requiredPermissions } from '../src/target.js';
 import { buildPipeline, REFRESH_ACTIVITY } from '../src/transform/pipeline.js';
-import { defaultDataSources } from '../src/uploads.js';
+import { apiOnlyDataSources, defaultDataSources } from '../src/uploads.js';
 import { fakeCtx, realSources } from './fakes.js';
 
 test('Graph beta is opt-in, app-only and a hard prerequisite for model refresh', () => {
@@ -33,6 +33,19 @@ test('Graph beta is opt-in, app-only and a hard prerequisite for model refresh',
   assert.ok(refresh.dependsOn.some((/** @type {any} */ d) => d.activity === 'Run_Copilot_Cost_Management' && d.dependencyConditions.join() === 'Succeeded'));
   config.target = 'pax';
   assert.ok(requiredPermissions(config).includes('CopilotCostManagement.Read.All'));
+});
+
+test('API-only pipeline has Graph and model refresh, with no Viva notebook, Dataflow or upload dependency', () => {
+  const dataSources = apiOnlyDataSources();
+  const catalog = realSources().catalog;
+  const pipeline = buildPipeline(catalog, {
+    workspaceId: 'fixture-workspace', modelId: 'fixture-model', dataSources,
+    notebookIds: Object.fromEntries(catalog.map((n) => [n.key, `id-${n.key}`])),
+  });
+  assert.deepEqual(pipeline.properties.activities.map((a) => a.name), [
+    'Run_Copilot_Cost_Management', REFRESH_ACTIVITY, 'Record_Load_Status',
+  ]);
+  assert.deepEqual(permissionsFor(dataSources), ['CopilotCostManagement.Read.All']);
 });
 
 test('No Fabric preview uses SharePoint connections, not OneLake or a vault', () => {

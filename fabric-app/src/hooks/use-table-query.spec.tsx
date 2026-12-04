@@ -10,12 +10,13 @@ import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CREDIT_PARTS, executiveCredits } from "@/queries/executive";
 import creditRows from "@/queries/executive/__fixtures__/executive-credits.rows.json";
-import { useTablePartsQuery, useTableQuery } from "./use-table-query";
+import { useSummaryQuery, useTablePartsQuery, useTableQuery } from "./use-table-query";
 
 const state = vi.hoisted(() => ({
     answers: new Map<string, unknown>(),
     columns: new Map<string, unknown>(),
     refetch: () => {},
+    error: undefined as Error | undefined,
 }));
 
 vi.mock("./use-filtered-query", () => ({
@@ -24,6 +25,7 @@ vi.mock("./use-filtered-query", () => ({
         columnMetadata: state.columns.get(config.query),
         refetch: state.refetch,
         notFilteredBy: [],
+        error: state.error,
     }),
 }));
 
@@ -48,7 +50,20 @@ function render() {
 }
 
 describe("useTablePartsQuery", () => {
-    beforeEach(() => state.answers.clear());
+    beforeEach(() => {
+        state.answers.clear();
+        state.error = undefined;
+    });
+
+    it("preserves network errors for tables, summaries, and all parts rather than loading forever", () => {
+        state.error = new Error("Network unavailable");
+        const { parts, trend } = render();
+        const summary = renderHook(() => useSummaryQuery(source("SUMMARY"))).result.current;
+        expect(trend).toMatchObject({ error: "Network unavailable", isLoading: false });
+        expect(summary).toMatchObject({ error: "Network unavailable", loaded: false });
+        expect(parts.trend).toMatchObject({ error: "Network unavailable", isLoading: false });
+        expect(parts.range).toMatchObject({ error: "Network unavailable", isLoading: false });
+    });
 
     it("reads each part as its own query read it", () => {
         state.answers.set("TREND", success({ columns: COLUMNS, rows: TREND_ROWS }));
@@ -106,6 +121,7 @@ describe("the columns a table query reads its answer by", () => {
     beforeEach(() => {
         state.answers.clear();
         state.columns.clear();
+        state.error = undefined;
     });
 
     it("are the ones its answer was asked with, not the ones asked for since", () => {

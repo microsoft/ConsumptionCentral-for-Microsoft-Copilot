@@ -25,12 +25,12 @@ export function studioTotalsEmpty(userCredits: boolean): EmptyText {
         ? {
               title: "Copilot Studio totals aren't loaded yet",
               description:
-                  "The user snapshot has Copilot Studio credits, but the tenant totals have no rows for this period. Update the Ingest_Studio notebook (run the installer and choose Repair or change) so the totals are summed from the per-user credits, then run the load again. A Power Platform admin center export fills them too.",
+                  "The user snapshot has Copilot Studio credits, but no dated tenant totals matched this period. User reports and tenant billing have different coverage. Check the detailed Studio consumption load and refresh the semantic model; do not substitute the tenant entitlement snapshot for daily usage.",
           }
         : {
-              title: "No Copilot Studio credits",
+              title: "No Copilot Studio consumption loaded",
               description:
-                  "Consumption Central has no Copilot Studio credit rows for this period. Check that the Copilot Studio credits flow is on, or that a PPAC export has loaded.",
+                  "No dated Studio consumption rows are available for this period. This is not evidence of zero usage. Check that a supported detailed API report or PPAC export has loaded.",
           };
 }
 
@@ -40,10 +40,10 @@ export function studioDailyEmpty(userCredits: boolean): EmptyText {
         ? {
               title: "No daily totals yet",
               description:
-                  "The user snapshot has Copilot Studio credits, but the tenant totals have no days in this period. Update the Ingest_Studio notebook (Repair or change in the installer) so each day is summed from the per-user credits.",
+                  "The user snapshot has Copilot Studio credits, but the tenant totals have no days in this period. Check the dated consumption source and refresh the model. Cumulative tenant entitlement balances cannot be plotted as daily usage.",
           }
         : {
-              title: "No daily credits",
-              description: "The tenant data has no days with Copilot Studio credits in this period.",
+              title: "No daily consumption loaded",
+              description: "No dated tenant consumption rows are available in this period; usage is unknown, not zero.",
           };
 }

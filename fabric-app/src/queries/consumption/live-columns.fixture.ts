@@ -103,6 +103,8 @@ export const liveColumns = {
         "[Studio Credits]",
         "[Cowork Cost]",
         "[Cowork Credits]",
+        "[Unattributed Cost]",
+        "[Unattributed Credits]",
         "[Other Cost]",
         "[Total Cost]",
         "[Currency]",

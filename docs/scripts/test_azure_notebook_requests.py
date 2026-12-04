@@ -1,6 +1,7 @@
 """Offline request tests using the notebook's actual function definitions."""
 import ast
-from datetime import datetime, timezone
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 import json
 import math
@@ -27,7 +28,8 @@ def functions():
         raise AssertionError("Notebook request functions changed; update the tests")
     from urllib.parse import urlsplit
     namespace = {
-        "math": math, "datetime": datetime, "timezone": timezone,
+        "math": math, "datetime": datetime, "timedelta": timedelta, "timezone": timezone,
+        "deepcopy": deepcopy,
         "parsedate_to_datetime": parsedate_to_datetime, "urlsplit": urlsplit,
         "requests": SimpleNamespace(request=Mock()), "time": SimpleNamespace(sleep=Mock()),
         "arm_headers": Mock(return_value={"Authorization": "Bearer offline-fixture"}),
@@ -48,6 +50,24 @@ class NotebookRequests(unittest.TestCase):
     def setUp(self):
         self.ns = functions()
         self.request = self.ns["requests"].request
+
+    def test_payg_does_not_assign_untagged_or_other_products_to_studio(self):
+        from uuid import UUID
+        notebook = json.loads(NOTEBOOK.read_text(encoding="utf-8"))
+        cell = next("".join(c["source"]) for c in notebook["cells"]
+                    if c["cell_type"] == "code" and 'PAYG_PRODUCTS =' in "".join(c["source"]))
+        rows = [{"TagKey": "serviceName" if tag else "", "TagValue": tag,
+                 "Meter": "Pay As You Go Copilot Credit", "UsageDate": 20261010,
+                 "Cost": 1, "UsageQuantity": 100, "Currency": "USD"}
+                for tag in ["", "cowork", "copilot studio", "workiq api"]]
+        ns = {"deepcopy": deepcopy, "datetime": datetime, "UUID": UUID, "ARM": ARM,
+              "start": datetime(2026, 10, 9).date(), "end": datetime(2026, 10, 11).date(),
+              "SUBSCRIPTION_ID": "11111111-1111-4111-8111-111111111111",
+              "PAYG_SUBSCRIPTION_IDS": [], "body": {"dataset": {}},
+              "cost_query": Mock(return_value=rows)}
+        exec(compile(cell, str(NOTEBOOK), "exec"), ns)
+        self.assertEqual([r["Product"] for r in ns["payg_recs"]],
+                         ["Unattributed", "Cowork", "copilot studio", "workiq api"])
 
     def test_throttled_continuation_retries_same_page_and_body(self):
         first = ARM + "/subscriptions/fixture/query"
@@ -94,7 +114,42 @@ class NotebookRequests(unittest.TestCase):
         self.assertEqual(self.ns["retry_delay"]({
             "Retry-After": "2",
             "x-ms-ratelimit-microsoft.costmanagement-entity-retry-after": "30",
-        }, 0), 30)
+            "x-ms-ratelimit-microsoft.costmanagement-clienttype-retry-after": "45",
+        }, 0), 45)
+
+    def test_long_queries_use_disjoint_seven_day_windows(self):
+        body = {
+            "timeframe": "Custom",
+            "timePeriod": {"from": "2026-11-26T00:00:00Z", "to": "2026-12-10T23:59:59Z"},
+            "dataset": {"aggregation": {"totalCost": {"name": "Cost"}}, "grouping": []},
+        }
+        original = deepcopy(body)
+        self.request.return_value = response(page={"properties": {
+            "columns": [{"name": name} for name in ("Cost", "UsageDate", "Currency")],
+            "rows": [[2, 20261201, "USD"]],
+        }})
+        rows = self.ns["cost_query"](ARM + "/subscriptions/fixture/query", body)
+        self.assertEqual(len(rows), 3)
+        periods = [call.kwargs["json"]["timePeriod"] for call in self.request.call_args_list]
+        self.assertEqual(periods, [
+            {"from": "2026-11-26T00:00:00+00:00", "to": "2026-12-02T23:59:59+00:00"},
+            {"from": "2026-12-03T00:00:00+00:00", "to": "2026-12-09T23:59:59+00:00"},
+            {"from": "2026-12-10T00:00:00+00:00", "to": "2026-12-10T23:59:59+00:00"},
+        ])
+        self.assertEqual(body, original)
+
+    def test_failed_chunk_does_not_return_partial_cost(self):
+        body = {
+            "timePeriod": {"from": "2026-11-26T00:00:00Z", "to": "2026-12-03T23:59:59Z"},
+            "dataset": {"aggregation": {}, "grouping": []},
+        }
+        self.request.side_effect = [
+            response(page={"properties": {"columns": [], "rows": []}}),
+            response(403),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+            self.ns["cost_query"](ARM + "/subscriptions/fixture/query", body)
+        self.assertEqual(self.request.call_count, 2)
 
     def test_excessive_delay_defers_instead_of_retrying_early(self):
         with self.assertRaisesRegex(RuntimeError, "defer the job"):

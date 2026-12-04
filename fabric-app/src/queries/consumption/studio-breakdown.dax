@@ -4,6 +4,7 @@ UNION(
         FILTER(
             SUMMARIZECOLUMNS(
                 'Credit Consumption (Agent)'[LLM_Model],
+                TREATAS({"Copilot Studio"}, 'Credit Consumption (Agent)'[Product]),
                 "@Credits", [Studio Consumed Credits (Agent)],
                 "@Cost", [Billable Credit Cost (Agent)]
             ),
@@ -18,6 +19,7 @@ UNION(
         FILTER(
             SUMMARIZECOLUMNS(
                 'Credit Consumption (Agent)'[Billable_Feature],
+                TREATAS({"Copilot Studio"}, 'Credit Consumption (Agent)'[Product]),
                 "@Credits", [Studio Consumed Credits (Agent)],
                 "@Cost", [Billable Credit Cost (Agent)]
             ),

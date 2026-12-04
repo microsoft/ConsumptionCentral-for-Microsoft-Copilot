@@ -54,6 +54,37 @@ test('semantic model: created from the template, left alone on re-run, updated w
   assert.equal(t.fabric.calls.length, 3);
 });
 
+test('user OAuth requires explicit sign-in and never creates or rotates an app secret', async () => {
+  const t = setup();
+  await ensureSemanticModel(t.ctx);
+  t.config.semanticModel.connectionAuth = 'user-oauth';
+  await assert.rejects(ensureModelConnection(t.ctx), /Sign in to a new SQL connection/);
+  await assert.rejects(rotateModelSecret(t.ctx), /uses user OAuth/);
+  assert.equal(t.graph.calls.length, 0);
+  assert.equal(t.fabric.connections.length, 0);
+});
+
+test('user OAuth binds only a recorded SQL OAuth connection for the exact database', async () => {
+  const t = setup();
+  await ensureSemanticModel(t.ctx);
+  const m = t.config.semanticModel;
+  Object.assign(m, { connectionAuth: 'user-oauth', connectionId: 'user-sql' });
+  const connection = { id: 'user-sql', displayName: 'Isolated SQL OAuth',
+    connectionDetails: { type: 'SQL', path: `${m.server};different-database` },
+    credentialDetails: { credentialType: 'OAuth2' } };
+  t.fabric.connections.push(connection);
+  t.ctx.api.fabric.getConnection = async () => structuredClone(connection);
+  await assert.rejects(ensureModelConnection(t.ctx), /left unchanged/);
+  connection.connectionDetails.path = `${m.server};${m.database}`;
+  connection.credentialDetails.credentialType = 'ServicePrincipal';
+  await assert.rejects(ensureModelConnection(t.ctx), /left unchanged/);
+  connection.credentialDetails.credentialType = 'OAuth2';
+  await ensureModelConnection(t.ctx);
+  assert.equal(m.bound, true);
+  assert.equal(t.graph.calls.length, 0);
+  assert.deepEqual(t.fabric.connections, [connection]);
+});
+
 test('semantic model: waits for the SQL endpoint; a same-name model that is not ours is left alone', async () => {
   const t = setup();
   t.fabric.sqlStates.push({ provisioningStatus: 'InProgress' }, { connectionString: null });
@@ -221,6 +252,29 @@ test('connection: one with the same name is reused with a new secret; without ri
   assert.equal(t.config.semanticModel.connectionId, 'conn-old');
   assert.equal(t.config.semanticModel.secretKeyId, undefined);
   assert.match(t.ui.asked.join('\n'), /client secret/);
+});
+
+test('API-only connection is database-specific and leaves the original workspace connection unchanged', async () => {
+  const t = setup();
+  t.config.apiOnly = true;
+  await withModel(t);
+  const original = { id: 'original-connection', displayName: connectionName('ws-1') };
+  t.fabric.connections.push(original);
+  await ensureModelConnection(t.ctx);
+  assert.equal(t.config.semanticModel.connectionName, connectionName('ws-1', 'ValueLens'));
+  assert.notEqual(t.config.semanticModel.connectionId, original.id);
+  assert.deepEqual(t.fabric.connections[0], original);
+  assert.ok(!t.fabric.calls.includes('updateConnection original-connection'));
+});
+
+test('API-only connection refuses a same-name connection targeting another database', async () => {
+  const t = setup();
+  t.config.apiOnly = true;
+  await withModel(t);
+  const wrong = { id: 'wrong', displayName: connectionName('ws-1', 'ValueLens'), connectionDetails: { path: 'other;database', type: 'SQL' } };
+  t.fabric.connections.push(wrong);
+  await assert.rejects(ensureModelConnection(t.ctx), /does not match this Lakehouse.*left unchanged/);
+  assert.ok(!t.fabric.calls.includes('updateConnection wrong'));
 });
 
 test('connection: when binding fails the user can retry, say they did it, or skip', async () => {

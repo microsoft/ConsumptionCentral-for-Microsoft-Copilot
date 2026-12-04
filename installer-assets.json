@@ -58,7 +58,7 @@
       "patches": [],
       "secret": { "kind": "clientSecret", "name": null },
       "reads": [],
-      "writes": ["studio_tenant_daily", "studio_agent", "studio_user", "studio_agent_daily", "studio_user_daily", "studio_report_agent_daily"],
+      "writes": ["studio_tenant_daily", "studio_agent", "studio_user", "studio_agent_daily", "studio_user_daily", "studio_report_agent_daily", "studio_entitlement_snapshot"],
       "landing": "Files/landing/studio",
       "loadSummary": null,
       "run": "pipeline",
@@ -179,5 +179,8 @@
   ],
   "app": {
     "path": "app"
+  },
+  "fabricApp": {
+    "path": "fabric-app"
   }
 }

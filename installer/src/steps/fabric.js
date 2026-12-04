@@ -551,6 +551,7 @@ export async function ensureNotebooks(ctx, opts = {}) {
     !exists(nb) ||
     !!opts.force ||
     (switched && secretNb(nb)) ||
+    (secretMode(config) === 'fabric-connection' && secretNb(nb) && hashOf(contentOf(nb, { placeholder: true })) !== f.notebookHashes?.[nb.key]) ||
     (rotate && secretNb(nb)) ||
     (studioInline(nb) && hashOf(contentOf(nb, { placeholder: true })) !== f.notebookHashes?.[nb.key]) ||
     (nb.key === 'azureAi' && paygIds(config) !== (config.consumption.deployedPayg ?? '')) ||

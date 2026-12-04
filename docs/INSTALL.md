@@ -23,6 +23,12 @@ line, `--target fabric` or `--target pax` answers it. An install stays on the ro
 [Local CSV](../1.%20Local%20CSV/README.md) needs no installer. More in the
 [installer's README](../installer/README.md).
 
+For **API-only Fabric setup without Viva Insights**, use the terminal source-checkout command
+`node .\installer\bin\consumption-central-installer.js install --api-only --use-az --config .\cc-api-setup.json`.
+This profile uses Graph credit APIs by default and rejects Viva/CSV inputs; other APIs are opt-in.
+See [API-only prerequisites, coverage and acceptance](../installer/README.md#api-only-fabric-setup-no-viva-insights).
+This source-checkout option is not a claim that the published 0.2.0 installer contains it.
+
 ## Start the installer
 
 Pick one way. They all run the same installer and ask the same questions.
@@ -450,7 +456,8 @@ npx consumption-central-installer --ui
 Leave out `--ui` to answer the questions in the terminal. Other commands: `run`, `rerun-failed`,
 `load-cowork`, `check`, `refresh`, `status`, `update`, `rotate-secret`, `github-token`, `access`,
 `upload`, `deploy-app`, `uninstall`, `prereqs` and `preview`. `rerun-failed`, `load-cowork` and
-`github-token` are for the Fabric route, and `deploy-app` for the No Fabric route. Add `--help`
+`github-token` are for the Fabric route. `deploy-app` supports the model-backed Fabric app and the
+CSV-backed No Fabric app. Add `--help`
 for options. The exe takes the same commands, for example `ConsumptionCentralInstaller.exe status`.
 `install --yes` keeps the secrets in the notebooks for a new Fabric install; read
 [the trade-off](../installer/README.md#where-the-secrets-go) first, and add `--key-vault` to use

@@ -30,6 +30,10 @@ prices, rates and budgets) are edited in the app.
   rows: the Execute Queries API caps a query at 100,000 rows.
 - Optional pages and products show only when their data or model is there. The joined app works
   with only one product installed.
+- Consumption Central supports Graph per-user credits without Viva Insights; task categories
+  are not available from that API. Missing consumption sources are unknown, not zero.
+- Studio entitlement snapshots show tenant-wide cumulative balances separately from dated
+  consumption. They never imply per-agent, per-user, model or feature usage, daily trends, or runway.
 
 ## Pages
 

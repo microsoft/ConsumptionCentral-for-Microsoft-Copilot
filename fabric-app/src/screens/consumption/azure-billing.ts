@@ -16,6 +16,8 @@ export interface AzureBilling {
     studioCredits: number | undefined;
     coworkCost: number | undefined;
     coworkCredits: number | undefined;
+    unattributedCost: number | undefined;
+    unattributedCredits: number | undefined;
     otherCost: number | undefined;
     totalCost: number | undefined;
     /** The one currency Azure billed in, or undefined when it billed in several. */
@@ -36,6 +38,8 @@ export function readAzureBilling(summary: SummaryResult): AzureBilling | undefin
         studioCredits: readNumber(row, "[Studio Credits]"),
         coworkCost: readNumber(row, "[Cowork Cost]"),
         coworkCredits: readNumber(row, "[Cowork Credits]"),
+        unattributedCost: readNumber(row, "[Unattributed Cost]"),
+        unattributedCredits: readNumber(row, "[Unattributed Credits]"),
         otherCost: readNumber(row, "[Other Cost]"),
         totalCost: readNumber(row, "[Total Cost]"),
         currency: readText(row, "[Currency]") || undefined,

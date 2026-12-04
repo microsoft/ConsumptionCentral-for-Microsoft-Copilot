@@ -6,11 +6,11 @@ import { HttpError } from '../src/http.js';
 import { finishUpdate, refresh, runCommand } from '../src/install.js';
 import { commandLine } from '../src/launch.js';
 import { deployedSources, modelDeployed, notebookOptions, pipelineSettings } from '../src/steps/fabric.js';
-import { countModelRows, DATA_CHECK_TABLES, dataCheckQuery, MODEL_PROBE, refreshModel, verifyModel } from '../src/steps/model.js';
+import { API_DETAIL_CHECKS, countModelRows, DATA_CHECK_TABLES, dataCheckQuery, MODEL_PROBE, refreshModel, verifyModel } from '../src/steps/model.js';
 import { checkData, DATA_CHECK_FILE, LOW_DEPARTMENT_COVERAGE, loadedBy, printDataCheck, runDataCheck, status } from '../src/steps/run.js';
 import { loadTemplateModel } from '../src/transform/model.js';
 import { buildPipeline, findActivity, REFRESH_ACTIVITY, STATUS_ACTIVITY } from '../src/transform/pipeline.js';
-import { DATA_SOURCE_IDS } from '../src/uploads.js';
+import { apiOnlyDataSources, DATA_SOURCE_IDS } from '../src/uploads.js';
 import { fakeCtx, fakePowerBi, fakeUi, httpError, realSources } from './fakes.js';
 
 /** @typedef {Partial<import('../src/config.js').SemanticModelConfig>} ModelState */
@@ -28,6 +28,39 @@ const UPLOAD_NOTE = `    Upload its export with "${commandLine('upload <file> --
 
 /** @param {string[]} l */
 const lines = (...l) => l.map((s) => `${s}\n`).join('');
+
+test('API-only acceptance requires every overlapping Graph view and derived completed-week facts', async () => {
+  const lake = fakeLake();
+  const t = setup({ sources: apiOnlyDataSources(), oneLake: lake });
+  t.config.apiOnly = true;
+  const row = { '[costManagement]': 23, ...Object.fromEntries(API_DETAIL_CHECKS.map((c) => [`[${c.source}]`, 4])) };
+  t.pbi.answers.push(answer(row));
+  const summary = await runDataCheck(t.ctx);
+  assert.equal(summary.ready, true);
+  assert.deepEqual(summary.missing, []);
+  for (const c of API_DETAIL_CHECKS) assert.ok(t.queries[0].includes(`COUNTROWS('${c.table}')`));
+  assert.equal(JSON.parse([...lake.files.values()][0]).ready, true);
+});
+
+test('API-only acceptance records missing user/week facts instead of treating absent usage as zero', async () => {
+  const lake = fakeLake();
+  const t = setup({ sources: apiOnlyDataSources(), oneLake: lake });
+  t.config.apiOnly = true;
+  t.pbi.answers.push(answer({ '[costManagement]': 23, '[costManagementFunding]': 8, '[costManagementBalance]': 2 }));
+  assert.equal(await runDataCheck(t.ctx), false);
+  const saved = JSON.parse([...lake.files.values()][0]);
+  assert.equal(saved.ready, false);
+  assert.deepEqual(saved.missing, ['costManagementUsers', 'coworkApiCredits']);
+  assert.match(t.text(), /not evidence of zero usage/);
+});
+
+test('API-only acceptance cannot pass when Execute Queries is forbidden', async () => {
+  const t = setup({ sources: apiOnlyDataSources() });
+  t.config.apiOnly = true;
+  t.pbi.failures.executeQueries = [httpError(403, 'Forbidden')];
+  assert.equal(await runDataCheck(t.ctx), false);
+  assert.match(t.text(), /acceptance is incomplete/);
+});
 
 /** @param {string} source */
 const check = (source) => /** @type {import('../src/steps/model.js').DataCheck} */ (DATA_CHECK_TABLES.find((c) => c.source === source));
@@ -285,12 +318,12 @@ test('a data check that can\'t save its result still prints it', async () => {
   refused.pbi.answers.push(answer(row));
   const summary = await runDataCheck(refused.ctx);
   assert.deepEqual(Object.keys(summary.tables), ['coworkCredits', 'studioCredits']);
-  assert.equal(refused.text(), lines('  ✓ Copilot Cowork and Work IQ credits: 12 rows in the model', '  ✓ Copilot Studio credits: 34 rows in the model'));
+  assert.equal(refused.text(), lines("  ! Couldn't persist the data check: Forbidden", '  ✓ Copilot Cowork and Work IQ credits: 12 rows in the model', '  ✓ Copilot Studio credits: 34 rows in the model'));
 
   const noLake = setup();
   noLake.pbi.answers.push(answer(row));
   assert.deepEqual(await runDataCheck(noLake.ctx), summary);
-  assert.equal(noLake.text(), refused.text());
+  assert.equal(noLake.text(), lines('  ✓ Copilot Cowork and Work IQ credits: 12 rows in the model', '  ✓ Copilot Studio credits: 34 rows in the model'));
 });
 
 test('printDataCheck says what each source gave the model, and how to load one that gave nothing', () => {

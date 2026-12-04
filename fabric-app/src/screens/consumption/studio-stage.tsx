@@ -15,13 +15,14 @@ import { KpiCard, KpiStat } from "@/components/kpi-card";
 import { Section } from "@/components/section";
 import { SegmentedControl } from "@/components/segmented-control";
 import { TruncationNote } from "@/components/truncation-note";
+import { QueryEmpty, QueryError, QueryLoading } from "@/components/query-states";
 import { useThemeContext } from "@/hooks/theme.context";
 import { gridHeight, rowChartHeight } from "@/lib/chart-height";
 import { readConcentration } from "@/lib/concentration";
 import { listTotal } from "@/lib/list-total";
 import { columnHeat, heatRenderer } from "@/lib/heat";
 import { formatPeriod, readableDates } from "@/lib/format-period";
-import { readNumber, readText } from "@/lib/summary-row";
+import { readNumber, readText, type SummaryRow } from "@/lib/summary-row";
 import { formatCell } from "@/lib/tree-grid";
 import {
     breakdownRows,
@@ -29,12 +30,16 @@ import {
     groupByFilter,
     offeredGroupBy,
     studioAgents,
+    studioResources,
+    studioResourceDates,
+    isMissingStudioResourceDate,
     studioBreakdown,
     studioConcentration,
     studioCreditsSummary,
     studioDaily,
     studioPeriodFilter,
     studioUsers,
+    studioSources,
     STUDIO_LABEL_COLUMN,
     toStudioUserTree,
     withTrendLineColor,
@@ -43,8 +48,8 @@ import {
 } from "@/queries/consumption";
 import { AzureBilledPanel } from "./azure-billed";
 import { CREDIT_CURRENCY, LENSES, moneyCell, standalone, useConsumptionSummary, useConsumptionTable } from "./data";
-import { PpacExportHowTo } from "./ppac-export-how-to";
-import { PPAC_EXPORT_TITLE, studioDailyEmpty, studioTotalsEmpty } from "./studio-empty";
+import { StudioSnapshot } from "./studio-snapshot";
+import { studioDailyEmpty, studioTotalsEmpty } from "./studio-empty";
 import { BREAKDOWN_COST_HEADLINE, BREAKDOWN_CREDITS_HEADLINE, STUDIO_COST_HEADLINE, STUDIO_CREDITS_HEADLINE } from "./headlines";
 import { ChartPanel, KpiRowState, NoteCard, Panel, RollupGrid, type TreeColumn } from "@/components/report-panels";
 
@@ -79,11 +84,36 @@ interface StudioStageProps {
 }
 
 /**
- * The report's two Copilot Studio pages as one stage. Tenant totals follow
- * the period; the per-agent and per-user tables are a month-to-date snapshot
- * (a PPAC export, or the licensing API flow's rollup), as the report's own note says.
+ * Entitlement balances are independent of usage. Only mount dated consumption
+ * queries when their source grains exist.
  */
-export function StudioStage({ options, rates }: StudioStageProps) {
+export function StudioStage(props: StudioStageProps) {
+    const sources = useConsumptionSummary(studioSources());
+    return (
+            <Section id={stageAnchor("studio-credits")} title="Copilot Studio" description="Dated consumption and tenant entitlement balances are separate sources. A licensing snapshot does not report who used an agent or which features ran.">
+                <StudioSnapshot />
+                {sources.error !== undefined ? (
+                    <QueryError message={sources.error} onRetry={sources.refetch} />
+                ) : !sources.loaded ? (
+                    <QueryLoading />
+                ) : !sources.row || !["[Tenant Rows]", "[Agent Rows]", "[User Rows]"].some((key) => (readNumber(sources.row, key) ?? 0) > 0) ? (
+                    <>
+                        <QueryEmpty title="No dated Studio consumption loaded" description="The licensing entitlement snapshot is not a daily consumption report. Agent, user, model and feature usage are unavailable without a corresponding detailed source, not zero." />
+                        <AzureBilledPanel lens="cost" extra={[]} />
+                    </>
+                ) : (
+                    <StudioContent {...props} sources={sources.row} />
+                )}
+            </Section>
+    );
+}
+
+function StudioContent({ options, rates, sources }: StudioStageProps & { sources: SummaryRow }) {
+    const hasTenant = (readNumber(sources, "[Tenant Rows]") ?? 0) > 0;
+    const hasResources = (readNumber(sources, "[Agent Rows]") ?? 0) > 0;
+    const hasUsers = (readNumber(sources, "[User Rows]") ?? 0) > 0;
+    const hasModels = (readNumber(sources, "[Model Rows]") ?? 0) > 0;
+    const hasFeatures = (readNumber(sources, "[Feature Rows]") ?? 0) > 0;
     const { theme } = useThemeContext();
     const [lens, setLens] = useState<ConsumptionLens>("consumption");
     const [period, setPeriod] = useState<string>();
@@ -99,18 +129,42 @@ export function StudioStage({ options, rates }: StudioStageProps) {
         [groupBy, period],
     );
 
+    const resourceDatesSource = studioResourceDates();
+    const resourceDates = useConsumptionSummary(hasResources ? resourceDatesSource : { ...resourceDatesSource, query: "" });
+    const resourceDateError = hasResources && !isMissingStudioResourceDate(resourceDates.error) ? resourceDates.error : undefined;
+    const checkingResourceDates = hasResources && !resourceDates.loaded && resourceDates.error === undefined;
+    const resourcesReady = !checkingResourceDates && resourceDateError === undefined;
+    const datedResources = hasResources && resourceDates.error === undefined && (readNumber(resourceDates.row, "[Dated Rows]") ?? 0) > 0;
+    const resourceDateSpan = [
+        readableDates(readText(resourceDates.row, "[First Date]")),
+        readableDates(readText(resourceDates.row, "[Last Date]")),
+    ].filter(Boolean).join(" to ");
+
     const summary = useConsumptionSummary(studioCreditsSummary(), extra);
     const dailySource = studioDaily(lens);
-    const daily = useConsumptionTable(dailySource, extra);
+    const daily = useConsumptionTable(hasTenant ? dailySource : { ...dailySource, query: "" }, extra);
     const dailySpec = useMemo(
         () => withTrendLineColor(dailySource.vegaLiteSpec, theme.foreground),
         [dailySource.vegaLiteSpec, theme.foreground],
     );
-    const breakdownSource = studioBreakdown(lens);
-    const breakdown = useConsumptionTable(breakdownSource, extra);
-    const agents = useConsumptionTable(studioAgents(), extra);
-    const users = useConsumptionTable(studioUsers(), extra);
-    const spread = useConsumptionTable(studioConcentration(), extra);
+    const breakdownSource = studioBreakdown(lens, datedResources);
+    const breakdownResult = useConsumptionTable(resourcesReady && (hasModels || hasFeatures) ? breakdownSource : { ...breakdownSource, query: "" }, extra);
+    const breakdown = {
+        ...breakdownResult,
+        error: resourceDateError ?? breakdownResult.error,
+        refetch: resourceDateError !== undefined ? resourceDates.refetch : breakdownResult.refetch,
+    };
+    const agentsSource = hasResources ? studioResources(datedResources) : studioAgents();
+    const usersSource = studioUsers();
+    const spreadSource = studioConcentration();
+    const agentsResult = useConsumptionTable(resourcesReady && (hasResources || hasUsers) ? agentsSource : { ...agentsSource, query: "" }, extra);
+    const agents = {
+        ...agentsResult,
+        error: resourceDateError ?? agentsResult.error,
+        refetch: resourceDateError !== undefined ? resourceDates.refetch : agentsResult.refetch,
+    };
+    const users = useConsumptionTable(hasUsers ? usersSource : { ...usersSource, query: "" }, extra);
+    const spread = useConsumptionTable(hasUsers ? spreadSource : { ...spreadSource, query: "" }, extra);
     const spreadSummary = useMemo(() => readConcentration(spread.table), [spread.table]);
     const hasUserCredits = (spreadSummary?.people ?? 0) > 0;
     const totalsEmpty = studioTotalsEmpty(hasUserCredits);
@@ -130,7 +184,8 @@ export function StudioStage({ options, rates }: StudioStageProps) {
         const table = agents.table;
         return cost
             ? [
-                  { id: "Agent", header: "Agent", width: 232 },
+                  { id: "Agent", header: hasResources ? "Reported resource" : "Reported agent", width: 232 },
+                  ...(hasResources ? [{ id: "Resource ID", header: "Resource ID", width: 200 }] : []),
                   { id: "Billable Credits", header: "Billable credits", width: 132, numericStyling: true, cellRenderer: formatCell("whole") },
                   {
                       id: "Estimated Cost",
@@ -141,7 +196,8 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                   },
               ]
             : [
-                  { id: "Agent", header: "Agent", width: 232 },
+                  { id: "Agent", header: hasResources ? "Reported resource" : "Reported agent", width: 232 },
+                  ...(hasResources ? [{ id: "Resource ID", header: "Resource ID", width: 200 }] : []),
                   {
                       id: "Credits Used",
                       header: "Credits used",
@@ -151,18 +207,18 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                   },
                   { id: "Credit Share", header: "Share", width: 84, numericStyling: true, cellRenderer: formatCell("percent") },
               ];
-    }, [agents.table, cost]);
+    }, [agents.table, cost, hasResources]);
 
     const breakdownHeight = rowChartHeight(Math.max(models?.rows.length ?? 3, features?.rows.length ?? 3), BREAKDOWN_CHART);
 
     return (
         <Section
-            id={stageAnchor("studio-credits")}
-            title="Copilot Studio"
+            id="studio-dated-consumption"
+            title="Reported consumption"
             description={
                 cost
-                    ? "What agents cost: prepaid capacity, pay-as-you-go and the rate they blend to."
-                    : "Who is using agents, and how many credits they consume."
+                    ? "Estimated cost of reported credits at the configured rates; not an Azure invoice."
+                    : "Dated tenant credits, with resource and user details only where those sources are loaded."
             }
             actions={
                 <div className="flex flex-wrap items-center gap-200">
@@ -189,7 +245,8 @@ export function StudioStage({ options, rates }: StudioStageProps) {
             }
         >
             <NotFilteredHint from={[summary.notFilteredBy, daily.notFilteredBy, breakdown.notFilteredBy, agents.notFilteredBy, users.notFilteredBy]} />
-            <KpiRowState
+            {!hasTenant && summary.error !== undefined && <QueryError message={summary.error} onRetry={summary.refetch} />}
+            {!hasTenant ? <QueryEmpty title="No dated tenant totals loaded" description="Detailed resource or user rows do not establish daily tenant usage. Tenant consumption, cost and daily trends are unavailable until a dated source is loaded." /> : <KpiRowState
                 summary={summary}
                 count={5}
                 className={KPI_GRID}
@@ -221,7 +278,8 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                         />
                         <KpiCard
                             label="Cost per user"
-                            value={readNumber(row, "[Avg Cost Per User]")}
+                            value={hasUsers ? readNumber(row, "[Avg Cost Per User]") : undefined}
+                            emptyValue="Not reported"
                             format="money"
                             prefix={CREDIT_CURRENCY}
                         />
@@ -235,16 +293,16 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                             emphasis
                             detail={standalone(readText(row, "[Period Label]"))}
                         />
-                        <KpiCard label="Active users" value={readNumber(row, "[Active Users]")} />
-                        <KpiCard label="Agents with credits" value={readNumber(row, "[Agents With Credits]")} />
-                        <KpiCard label="Credits per user" value={readNumber(row, "[Avg Credits Per User]")} />
-                        <KpiCard label="Agents per user" value={readNumber(row, "[Avg Agents Per User]")} format="rate" />
+                        <KpiCard label="Active users" value={hasUsers ? readNumber(row, "[Active Users]") : undefined} emptyValue="Not reported" />
+                        <KpiCard label="Resource names with credits" value={hasResources || hasUsers ? readNumber(row, "[Agents With Credits]") : undefined} emptyValue="Not reported" />
+                        <KpiCard label="Credits per user" value={hasUsers ? readNumber(row, "[Avg Credits Per User]") : undefined} emptyValue="Not reported" />
+                        <KpiCard label="Agents per user" value={hasUsers ? readNumber(row, "[Avg Agents Per User]") : undefined} emptyValue="Not reported" format="rate" />
                     </>
                 )}
-            </KpiRowState>
+            </KpiRowState>}
 
             <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
-                <ChartPanel
+                {hasTenant && <ChartPanel
                     result={daily}
                     spec={dailySpec}
                     capabilities={NO_STACK_LABELS}
@@ -258,7 +316,7 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                     }
                     emptyTitle={dailyEmpty.title}
                     emptyDescription={dailyEmpty.description}
-                />
+                />}
                 <NoteCard
                     title="About these figures"
                     notes={[
@@ -272,20 +330,32 @@ export function StudioStage({ options, rates }: StudioStageProps) {
             </div>
 
             <AzureBilledPanel lens={lens} extra={extra} />
+            <p className="text-300 text-muted-foreground">
+                FeatureDetailsPerResource reports resources and billable features, not verified agent identities.
+                These resource rows are restricted to Product = Copilot Studio; Power Automate and Dataverse are not included.
+                Resource feature rows do not establish active users, tasks, or sessions.
+            </p>
+            {hasResources && resourcesReady && (
+                <p className="text-300 text-muted-foreground">
+                    {datedResources
+                        ? `Loaded resource dates: ${resourceDateSpan}. Resource and feature views follow the date bar, not the tenant/PAYG Period control.`
+                        : "These resource rows have no usable usage date in this model; the date bar and Period control cannot narrow this resource snapshot."}
+                </p>
+            )}
 
             <div className="grid grid-cols-1 gap-500 md:grid-cols-2">
-                <ChartPanel
+                {!hasModels ? <QueryEmpty title="Model consumption unavailable" description="No model-level Studio consumption source is loaded. A tenant entitlement snapshot does not identify models." /> : <ChartPanel
                     result={breakdown}
                     table={models}
                     spec={breakdownSource.vegaLiteSpec}
                     height={breakdownHeight}
                     title={cost ? "Cost by model" : "Consumption by model"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
-                    subtitle="The model behind each agent's credits"
-                    emptyTitle={PPAC_EXPORT_TITLE}
-                    emptyDescription={<PpacExportHowTo what="model" />}
-                />
-                <ChartPanel
+                    subtitle="Reported models for Copilot Studio resource credits"
+                    emptyTitle="No matching model consumption"
+                    emptyDescription="No model-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply model metadata; tenant entitlement balances cannot."
+                />}
+                {!hasFeatures ? <QueryEmpty title="Feature consumption unavailable" description="No feature-level Studio consumption source is loaded. A tenant entitlement snapshot does not identify features." /> : <ChartPanel
                     result={breakdown}
                     table={features}
                     spec={breakdownSource.vegaLiteSpec}
@@ -293,19 +363,19 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                     title={cost ? "Cost by feature" : "Consumption by feature"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
                     subtitle="The billable feature each credit was spent on"
-                    emptyTitle={PPAC_EXPORT_TITLE}
-                    emptyDescription={<PpacExportHowTo what="feature" />}
-                />
+                    emptyTitle="No matching feature consumption"
+                    emptyDescription="No feature-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply feature metadata; tenant entitlement balances cannot."
+                />}
             </div>
 
             {/* The users table is the wider of the two, so it takes a little more of the row. */}
             <div className="grid grid-cols-1 items-start gap-500 2xl:grid-cols-[minmax(0,6fr)_minmax(0,7fr)]">
                 <div className="flex flex-col gap-200">
-                    <Panel
+                    {!hasResources && !hasUsers ? <QueryEmpty title="Resource consumption unavailable" description="No detailed Studio resource or user source is loaded. Tenant entitlement balances cannot be attributed to resources or agents." /> : <Panel
                         result={agents}
                         height={gridHeight(agents.table?.rows.length ?? 6)}
-                        emptyTitle="No agents in the snapshot"
-                        emptyDescription="The user snapshot has no agents with credits."
+                        emptyTitle="No matching reported resources"
+                        emptyDescription="No detailed resource consumption matched this selection."
                     >
                         {(table) => (
                             <DataGrid
@@ -314,17 +384,17 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                                 data={table}
                                 theme={theme}
                                 header={{
-                                    title: cost ? "Agents — estimated cost" : "Agents in the user snapshot",
-                                    subtitle: cost ? "Billable credits and what they cost" : "Credits and each agent's share of them",
+                                    title: cost ? "Reported resources — estimated cost" : "Reported resources",
+                                    subtitle: hasResources ? "Copilot Studio resource feature report; resource type is not inferred" : "Named agents from the per-user report, not from tenant entitlement",
                                 }}
                             />
                         )}
-                    </Panel>
+                    </Panel>}
                     {agents.table && !agents.isLoading && agents.error === undefined && (
-                        <TruncationNote shown={agents.table.rows.length} total={listTotal(agents.table)} noun="agents" by="by credits" />
+                        <TruncationNote shown={agents.table.rows.length} total={listTotal(agents.table)} noun="resources" by="by credits" />
                     )}
                 </div>
-                <RollupGrid
+                {!hasUsers ? <QueryEmpty title="User consumption unavailable" description="No per-user Studio consumption source is loaded. Tenant entitlement balances do not report active users." /> : <RollupGrid
                     result={users}
                     toTree={toStudioUserTree}
                     labelColumn={STUDIO_LABEL_COLUMN}
@@ -337,11 +407,11 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                     emptyTitle="No users in the snapshot"
                     emptyDescription="The user snapshot has no one with Copilot Studio credits."
                     truncation={{ noun: "user", by: "by credits" }}
-                />
+                />}
             </div>
 
             <div className="max-w-[960px]">
-                <ConcentrationPanel
+                {hasUsers && <ConcentrationPanel
                     result={spread}
                     summary={spreadSummary}
                     noun="credits"
@@ -349,7 +419,7 @@ export function StudioStage({ options, rates }: StudioStageProps) {
                     subtitle="Each user's share of credits, busiest first, from the month-to-date user snapshot"
                     emptyTitle="No users in the snapshot"
                     emptyDescription="The user snapshot has no one with Copilot Studio credits."
-                />
+                />}
             </div>
         </Section>
     );

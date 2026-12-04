@@ -289,7 +289,7 @@ test('help: both routes, the route flag and the PAX commands, and never the reti
   const text = help();
   for (const name of Object.values(ROUTE_NAMES)) assert.ok(text.includes(name), name);
   assert.match(text, /--target <target>\s+The route, fabric or pax\./);
-  assert.match(text, /\n {2}deploy-app {7}PAX: deploy the app/);
+  assert.match(text, /\n {2}deploy-app {7}Deploy this install's app \(Fabric: model-backed; PAX: CSV-backed\)/);
   assert.match(text, /--environment-id <id>/);
   assert.match(text, /--folder <path>/);
   assert.match(text, /--accept-drop {8}With run: read the user directory now and publish the org file even when\n/);
@@ -298,9 +298,9 @@ test('help: both routes, the route flag and the PAX commands, and never the reti
   assert.doesNotMatch(text, /Value ?Lens|Analytics Hub|Agent Evaluator/i, 'this installer is Consumption Central only');
 });
 
-test('runCommand: deploy-app is the PAX route\'s; upload --run is the Fabric route\'s', async () => {
+test('runCommand: Fabric deploy-app needs its model; upload --run is the Fabric route\'s', async () => {
   const fabric = fakeCtx();
-  await assert.rejects(runCommand(fabric.ctx, 'deploy-app', { wait: true }), /^Error: deploy-app is for the No Fabric: SharePoint \+ PAX route\. On the Fabric route the installer sets up the report, not the app\.$/);
+  await assert.rejects(runCommand(fabric.ctx, 'deploy-app', { wait: true }), /Deploy the Fabric semantic model before deploying its app/);
 
   const pax = fakeCtx({ config: paxRecord() });
   delete pax.config.fabric.lakehouseId;

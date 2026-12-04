@@ -7,6 +7,7 @@ import { REPORT_NAME } from '../config.js';
 import { commandLine } from '../launch.js';
 import { loadTemplateReport, reportDefinition, reportSignature } from '../transform/report.js';
 import { c } from '../ui.js';
+import { withApiSourcePage } from '../transform/api-report.js';
 import { createItem, modelKey } from './fabric.js';
 
 /** @typedef {import('../install.js').Ctx} Ctx */
@@ -58,7 +59,11 @@ export async function deployReport(ctx, w) {
     return;
   }
   const r = (m.report ??= { name: w.name });
-  const parts = loadTemplateReport(w.file);
+  const template = loadTemplateReport(w.file);
+  const parts = ctx.config.apiOnly ? withApiSourcePage(template, {
+    studioReports: ctx.config.dataSources?.studioCredits === 'reports',
+    azure: ctx.config.dataSources?.azureAi === 'api',
+  }) : template;
   const signature = reportSignature(parts);
   const items = await api.fabric.listItems(ws, 'Report');
 

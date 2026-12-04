@@ -19,7 +19,7 @@ import { githubHost } from './clients/github.js';
 import { paxHostProblem, ROUTE_NAMES, settledRoute, TARGETS } from './target.js';
 import { isVivaId } from './transform/dataflow.js';
 import { c, createUi } from './ui.js';
-import { DATA_SOURCE_IDS, parseDataFlags } from './uploads.js';
+import { apiOnlyDataSources, DATA_SOURCE_IDS, parseDataFlags } from './uploads.js';
 
 /** @typedef {import('./target.js').Target} Target */
 
@@ -86,7 +86,7 @@ Commands:
   upload [files]   Upload files. Fabric: CSV exports to the drop folder (${UPLOAD_DIR}),
                    which the next run loads. PAX: files such as CSV exports to the SharePoint
                    folder, which the report reads each time it refreshes
-  deploy-app       PAX: deploy the app, or deploy it again from this checkout's build
+  deploy-app       Deploy this install's app (Fabric: model-backed; PAX: CSV-backed)
   uninstall        Fabric: delete the workspace's managed private endpoints, then the workspace.
                    PAX: remove the task, the app, the report and the site access the installer
                    gave; SharePoint keeps its files
@@ -121,6 +121,9 @@ Options:
   -v, --version        Show the version
 
 ${ROUTE_NAMES.fabric} route options. Without --target or an install record, they choose this route:
+  --api-only           With install/preview: Graph credit APIs, no Viva Insights or CSV sources.
+                       Other sources default to skip; opt into supported APIs with --data.
+                       This profile is saved in the install record and cannot enable Viva.
   --data <id=mode>     With install: how a source arrives, api, csv or skip. Repeat it or use
                        commas, e.g. --data studioCredits=flow,github=api. flow is the Power
                        Automate flow, the api mode of studioCredits. Use studioCredits=reports
@@ -194,6 +197,7 @@ export function parseCli(argv, env = process.env) {
       'no-open': { type: 'boolean' },
       verbose: { type: 'boolean' },
       data: { type: 'string', multiple: true },
+      'api-only': { type: 'boolean' },
       csv: { type: 'string', multiple: true },
       'studio-flow': { type: 'boolean' },
       'flow-environment': { type: 'string' },
@@ -223,6 +227,7 @@ export function parseCli(argv, env = process.env) {
   if (values.run && command !== 'upload') throw new Error('--run goes with upload.');
   if (values['accept-drop'] && command !== 'run') throw new Error('--accept-drop goes with run.');
   const noVaultFlag = values['no-key-vault'] ? '--no-key-vault' : values['secret-in-notebook'] ? '--secret-in-notebook' : undefined;
+  if (values['api-only'] && noVaultFlag) throw new Error('--api-only requires secure credential storage; inline notebook secrets are not supported.');
   if (noVaultFlag && command !== 'install') throw new Error(`${noVaultFlag} goes with install.`);
   if (values['key-vault'] && command !== 'install') throw new Error('--key-vault goes with install.');
   if (values['key-vault'] && noVaultFlag) throw new Error(`--key-vault can't go with ${noVaultFlag}.`);
@@ -240,7 +245,18 @@ export function parseCli(argv, env = process.env) {
   const identity = values['flow-identity'];
   if (identity !== undefined && identity !== 'user' && identity !== 'app') throw new Error('--flow-identity must be "user" or "app".');
   if (identity === 'app' && noVaultFlag) throw new Error(`--flow-identity app reads the secret from Key Vault, so it can't go with ${noVaultFlag}.`);
-  const dataSources = parseDataFlags(values.data ?? []);
+  if (values['api-only'] && !['install', 'preview'].includes(command)) throw new Error('--api-only goes with install or preview.');
+  if (values['api-only'] && (values.csv?.length || values['viva-partition'] || values['viva-query'])) {
+    throw new Error('--api-only cannot use CSV exports or Viva Insights.');
+  }
+  const dataSources = {
+    ...(values['api-only'] ? apiOnlyDataSources() : {}),
+    ...parseDataFlags(values.data ?? []),
+  };
+  if (values['api-only'] && (dataSources.coworkCredits !== 'skip' || dataSources.coworkTasks !== 'skip'
+      || Object.values(dataSources).includes('csv'))) {
+    throw new Error('--api-only requires Cowork Viva credits and tasks to be skipped, and all other sources to use an API or Skip.');
+  }
   for (const k of /** @type {const} */ (['viva-partition', 'viva-query'])) {
     if (values[k] !== undefined && !isVivaId(values[k])) throw new Error(`--${k} should be a GUID, as Viva Insights shows it.`);
   }
@@ -276,6 +292,7 @@ export function parseCli(argv, env = process.env) {
   }
   if (values.folder !== undefined && command !== 'upload') throw new Error('--folder goes with upload.');
   const fabricFlags = [
+    ...(values['api-only'] ? ['--api-only'] : []),
     ...(values.data?.length ? ['--data'] : []),
     ...(values.csv?.length ? ['--csv'] : []),
     ...installOnly.filter((k) => !BOTH_ROUTES.has(k)).map((k) => `--${k}`),
@@ -294,7 +311,7 @@ export function parseCli(argv, env = process.env) {
   if (values.ui && (target !== undefined || paxFlags.length)) throw new Error('With --ui, choose where it runs on the page.');
   if (values.ui && (positionals.length || values['dry-run'])) throw new Error('--ui opens a home page where you choose what to do. Leave out the command.');
   if (values.ui && values.yes) throw new Error('Choose one of --ui and --yes.');
-  if (values.ui && (values.data?.length || values.csv?.length || installOnly.length)) throw new Error('With --ui, choose data sources and exports on the Data sources page.');
+  if (values.ui && (values['api-only'] || values.data?.length || values.csv?.length || installOnly.length)) throw new Error('With --ui, choose data sources and exports on the Data sources page.');
   if (values['allow-model-reset'] && !['install', 'update', 'access'].includes(command)) throw new Error('--allow-model-reset goes with install, update or access.');
   if (values.ui && values['allow-model-reset']) throw new Error('With --ui, the page asks before a model\'s data is cleared. Leave out --allow-model-reset.');
   return {
@@ -317,6 +334,7 @@ export function parseCli(argv, env = process.env) {
     open: !values['no-open'],
     verbose: !!values.verbose,
     dataSources,
+    apiOnly: !!values['api-only'],
     csvFiles: values.csv ?? [],
     studioFlow: values['studio-flow'],
     flowEnvironment,
@@ -348,9 +366,10 @@ export function version() {
  * install record's answers. The Data sources screen then opens with them, and --yes takes them as
  * they are.
  * @param {import('./config.js').InstallConfig} config
- * @param {{ dataSources: Partial<import('./uploads.js').DataSourceModes>, studioFlow?: boolean, flowEnvironment?: string, flowIdentity?: import('./config.js').FlowIdentity, vivaPartition?: string, vivaQuery?: string, githubEnterprise?: string, githubHost?: string, billingScope?: string }} args
+ * @param {{ dataSources: Partial<import('./uploads.js').DataSourceModes>, apiOnly?: boolean, studioFlow?: boolean, flowEnvironment?: string, flowIdentity?: import('./config.js').FlowIdentity, vivaPartition?: string, vivaQuery?: string, githubEnterprise?: string, githubHost?: string, billingScope?: string }} args
  */
 export function applyDataFlags(config, args) {
+  if (args.apiOnly) config.apiOnly = true;
   // --studio-flow is the same as studioCredits=api; with csv or alone, it means api.
   const studio = args.studioFlow && !['skip', 'reports'].includes(args.dataSources.studioCredits ?? '') ? { studioCredits: /** @type {const} */ ('api') } : {};
   const sources = { ...args.dataSources, ...studio };

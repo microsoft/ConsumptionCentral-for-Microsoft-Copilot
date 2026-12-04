@@ -10,7 +10,7 @@ import { useMemo } from "react";
 import { CommercialTermsProvider } from "@/components/commercial-terms-provider";
 import { stageAnchor } from "@/components/destinations";
 import { QueryError } from "@/components/query-states";
-import { SourceEmpty, SourceError } from "@/components/source-states";
+import { SourceError } from "@/components/source-states";
 import { isBusyMessage } from "@/lib/query-scheduler";
 import { readText } from "@/lib/summary-row";
 import {
@@ -19,7 +19,6 @@ import {
     consumptionNotes,
     consumptionOptions,
     consumptionSources,
-    hasConsumptionData,
     readConsumptionOptions,
 } from "@/queries/consumption";
 import { consumptionConnection } from "@/queries/shared";
@@ -57,8 +56,8 @@ function ConsumptionPage() {
     const notes = useConsumptionSummary(consumptionNotes());
     const rates = readText(notes.row, "[Rates In Use]");
     const sources = useConsumptionSummary(consumptionSources());
-    const azureSourceRow = useConsumptionSummary(azureSource()).row;
-    const azure = useMemo(() => azureMode(azureSourceRow), [azureSourceRow]);
+    const azureResult = useConsumptionSummary(azureSource());
+    const azure = useMemo(() => azureMode(azureResult.row), [azureResult.row]);
     const { show, inPack } = useStageFilter();
     const azureCurrency =
         azure.kind === "solution" ? azure.currencies[0] : azure.kind === "foundry" ? azure.currency : undefined;
@@ -75,24 +74,15 @@ function ConsumptionPage() {
         );
     }
 
-    if (sources.row && !hasConsumptionData(sources.row)) {
-        return (
-            <SourceEmpty
-                {...SOURCE}
-                title="No consumption yet"
-                description="Consumption Central is connected, but its model holds no Cowork, Copilot Studio or Azure usage. Once its lakehouse is loaded and the model refreshes, this page fills in."
-            />
-        );
-    }
-
     return (
         <div className="flex flex-col gap-800">
             {/* Throttled slicer choices only cost the slicers: each stage still loads, or fails, on its own. */}
             {optionsBusy && optionsResult.error && <QueryError message={optionsResult.error} onRetry={optionsResult.refetch} />}
+            {sources.error !== undefined && <QueryError message={sources.error} onRetry={sources.refetch} />}
             {!inPack && <RatesBar azureCurrency={azureCurrency} />}
             {show("consumption-overview") && <OverviewStage />}
-            {show("budget-runway") && <BudgetRunwayStage options={options} azure={azure} sources={sources.row} />}
-            {show("cowork-credits") && <CoworkStage options={options} rates={rates} />}
+            {show("budget-runway") && <BudgetRunwayStage options={options} azure={azure} azureSource={azureResult} sources={sources.row} />}
+            {show("cowork-credits") && <CoworkStage options={options} rates={rates} sources={sources} />}
             {show("chargeback") && <ChargebackStage options={options} rates={rates} />}
             {show("studio-credits") && <StudioStage options={options} rates={rates} />}
             {show("azure-spend") && <AzureStage options={options} />}

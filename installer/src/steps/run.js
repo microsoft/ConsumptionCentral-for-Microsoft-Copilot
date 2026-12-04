@@ -385,19 +385,34 @@ export async function runDataCheck(ctx) {
   const { ui, config, api } = ctx;
   const f = config.fabric;
   const counted = await countModelRows(ctx);
-  if (counted.skipped) return null;
+  if (counted.skipped) {
+    if (!config.apiOnly) return null;
+    ui.fail('API-only acceptance is incomplete: the semantic model could not be queried.');
+    return false;
+  }
   if (!counted.tables) {
     ui.fail(`Data check: the query on ${config.semanticModel.name} failed`);
     if (counted.error) ui.info(counted.error);
     ui.info(`Run "${commandLine('check')}" to try it again.`);
     return false;
   }
-  const summary = { checkedAt: ctx.now().toISOString(), tables: counted.tables };
+  const empty = Object.entries(counted.tables).filter(([, t]) => t.rows === 0).map(([source]) => source);
+  const summary = { checkedAt: ctx.now().toISOString(), tables: counted.tables,
+    ...(config.apiOnly ? { ready: empty.length === 0, missing: empty } : {}) };
   if (api.oneLake && f.workspaceId && f.lakehouseId) {
     const data = new TextEncoder().encode(`${JSON.stringify(summary, null, 2)}\n`);
-    await api.oneLake.writeFile(f.workspaceId, f.lakehouseId, DATA_CHECK_FILE, data).catch(() => {});
+    try {
+      await api.oneLake.writeFile(f.workspaceId, f.lakehouseId, DATA_CHECK_FILE, data);
+    } catch (err) {
+      ui.warn(`Couldn't persist the data check: ${/** @type {Error} */ (err).message}`);
+    }
   }
   printDataCheck(ctx, summary);
+  if (config.apiOnly && empty.length) {
+    ui.fail('API-only acceptance is incomplete: selected API views have no data in the model. This is not evidence of zero usage.');
+    ui.note('Check source permissions, completed reporting periods and collector/flow runs, then run the pipeline and check again.');
+    return false;
+  }
   return summary;
 }
 
@@ -486,7 +501,7 @@ export function printDataCheck(ctx, summary) {
   const n = (/** @type {number} */ v) => v.toLocaleString('en-GB');
   for (const [source, t] of Object.entries(summary?.tables ?? {})) {
     const id = /** @type {import('../uploads.js').DataSourceId} */ (source);
-    const label = dataSource(id)?.label ?? source;
+    const label = t.label ?? dataSource(id)?.label ?? source;
     const rows = Number(t?.rows ?? 0);
     if (rows) {
       const range = t.from && t.to ? `, ${String(t.from).slice(0, 10)} to ${String(t.to).slice(0, 10)}` : '';

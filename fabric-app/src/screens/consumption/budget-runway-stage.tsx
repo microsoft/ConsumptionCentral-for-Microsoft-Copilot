@@ -29,7 +29,7 @@ import {
     type ConsumptionOptions,
 } from "@/queries/consumption";
 import { azureDailySpend, coworkWeeklySpend, earlierDate, studioDailySpend } from "./budget-series";
-import { CREDIT_CURRENCY, SMALL, useConsumptionTable, type TableResult } from "./data";
+import { CREDIT_CURRENCY, SMALL, useConsumptionTable, type TableResult, type SummaryResult } from "./data";
 
 const STATUS_LABEL: Record<RunwayStatus, string> = {
     "no-data": "No data",
@@ -100,7 +100,7 @@ function RunwayCard({ label, result, empty, runway, prefix, weekly }: RunwayCard
                     <span className={cn(SMALL, "font-semibold", STATUS_TONE[status])}>{STATUS_LABEL[status]}</span>
                 )}
             </div>
-            {result.error !== undefined && !empty ? (
+            {result.error !== undefined ? (
                 <QueryError className="min-h-[160px]" message={result.error} onRetry={result.refetch} />
             ) : result.isLoading && !empty ? (
                 <QueryLoading className="min-h-[160px]" />
@@ -183,6 +183,7 @@ interface BudgetRunwayStageProps {
     azure: AzureMode;
     /** Row counts per product, so an empty source shows as empty rather than loading. */
     sources: SummaryRow | undefined;
+    azureSource?: SummaryResult;
 }
 
 /**
@@ -190,7 +191,7 @@ interface BudgetRunwayStageProps {
  * month ends if the rest of it goes at the same daily pace. It always reads
  * the latest month in the data, whatever dates the page shows.
  */
-export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStageProps) {
+export function BudgetRunwayStage({ options, azure, sources, azureSource }: BudgetRunwayStageProps) {
     const { saved } = useCommercialTerms();
     const studioBudget = saved?.budgetStudio ?? undefined;
     const coworkBudget = saved?.budgetCowork ?? undefined;
@@ -213,7 +214,12 @@ export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStage
         RUNWAY_IGNORES,
     );
     const foundry = useConsumptionTable(waiting(foundryDaily(), azure.kind === "foundry"), [], RUNWAY_IGNORES);
-    const azureResult = azure.kind === "foundry" ? foundry : solution;
+    const azureSeries = azure.kind === "foundry" ? foundry : solution;
+    const azureResult = azureSource?.error !== undefined
+        ? { ...azureSeries, error: azureSource.error, refetch: azureSource.refetch }
+        : azureSource && !azureSource.loaded
+          ? { ...azureSeries, isLoading: true }
+          : azureSeries;
     const azureCurrency = azure.kind === "solution" ? currencies[0] : azure.kind === "foundry" ? azure.currency : undefined;
     const azurePrefix = currencyPrefix(azureCurrency);
 
@@ -255,7 +261,7 @@ export function BudgetRunwayStage({ options, azure, sources }: BudgetRunwayStage
                 <RunwayCard
                     label={azureCurrency ? `Azure (${azureCurrency})` : "Azure"}
                     result={azureResult}
-                    empty={azure.kind === "none" || (known && !hasRows("[Azure Rows]"))}
+                    empty={(azureSource === undefined || azureSource.loaded) && (azure.kind === "none" || (known && !hasRows("[Azure Rows]")))}
                     runway={azureRunway}
                     prefix={azurePrefix}
                 />

@@ -22,6 +22,7 @@ import { commandLine } from './launch.js';
 import { priceParameters } from './prices.js';
 import { ENV, LAKEHOUSE_NAME, PRODUCT, PRODUCT_NAME, RECORD_FILE } from './product.js';
 import { ensureGithubToken, ensureIdentity, newSecret, notebookSecretDays } from './steps/identity.js';
+import { ensureFabricApp } from './steps/fabric-app.js';
 import { COWORK_DATAFLOW_NAME, consumptionSummary, ensureAzureAiAccess, ensureCoworkDataflow, ensureLandingFolders } from './steps/consumption.js';
 import { coworkDataflowDefinition, isVivaId } from './transform/dataflow.js';
 import {
@@ -218,6 +219,7 @@ export async function install(ctx, opts) {
   const withUploads = routerWanted(config.dataSources) || !!ctx.pendingUploads?.length || flowsWanted(config).length > 0;
   const withReports = reportsOn(config);
   const withAccess = withModel && !!config.access;
+  const withApp = withModel && !!config.apiOnly;
   const withTerms = onceNotebooks(ctx.sources.catalog, deployedSources(config)).length > 0;
   const titles = [
     'App registration and secrets',
@@ -230,6 +232,7 @@ export async function install(ctx, opts) {
     ...(withAccess ? ['Viewer access'] : []),
     ...(withTerms ? ['Commercial terms'] : []),
     ...(ctx.runFirstLoad ? ['First load'] : withModel ? ['Model refresh'] : []),
+    ...(withApp ? ['Model-backed app'] : []),
   ];
   let n = 0;
   const step = (/** @type {string} */ title) => ui.step(++n, titles.length, title);
@@ -312,6 +315,15 @@ export async function install(ctx, opts) {
   }
   const reloads = await settleReloads(ctx, { wait: opts.wait, load, reachable: fabricReachable(config) });
   if (!reloads.ok) notFinished(ctx, 'install');
+  if (withApp) {
+    step('Model-backed app');
+    if (!reloads.ok || !ok || !stepsOk || !opts.wait || (await runDataCheck(ctx)) !== true) {
+      ui.fail('The API-only app is not ready: wait for a successful source load and model refresh, then run deploy-app. Missing or unqueryable facts are not zero usage.');
+      stepsOk = false;
+    } else {
+      await ensureFabricApp(ctx);
+    }
+  }
   ok = reloads.ok && ok && stepsOk;
   await summary(ctx, { ok, pending: reloads.pending });
   return ok;
@@ -465,6 +477,13 @@ export async function finishUpdate(ctx, opts = {}) {
     ui.ok(`Updated. ${reloadingNote(reloads.pending)}`);
     return true;
   }
+  if (config.apiOnly && config.semanticModel.enabled) {
+    if (!wait || (await runDataCheck(ctx)) !== true) {
+      ui.fail('The API-only update is incomplete: confirm source data and the refreshed model before deploying its app.');
+      return false;
+    }
+    await ensureFabricApp(ctx);
+  }
   ui.ok('Up to date. The next scheduled run uses the new versions.');
   return true;
 }
@@ -543,7 +562,8 @@ export async function runCommand(ctx, command, opts) {
     case 'install':
       return install(ctx, opts);
     case 'deploy-app':
-      throw new Error(`deploy-app is for the ${ROUTE_NAMES.pax} route. On the ${ROUTE_NAMES.fabric} route the installer sets up the report, not the app.`);
+      if (ctx.config.apiOnly && (await runDataCheck(ctx)) !== true) return false;
+      return ensureFabricApp(ctx);
     case 'update':
       return (await update(ctx, opts)) !== false;
     case 'run': {
@@ -671,6 +691,12 @@ export async function githubToken(ctx) {
 function secretNote(config) {
   const ds = config.dataSources;
   const sm = config.semanticModel;
+  if (secretMode(config) === 'fabric-connection') {
+    return [
+      'Notebooks retrieve audience-specific tokens from the bound Fabric credential-store notebook.',
+      'Keep its connection bindings intact. Rotate the application credential in the Fabric connections before it expires.',
+    ];
+  }
   const withApp = appSecretKept(config);
   const withToken = ds.github === 'api';
   const inNotebooks = secretMode(config) === 'notebook';

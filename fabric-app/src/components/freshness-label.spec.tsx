@@ -28,7 +28,7 @@ describe("FreshnessLabel", () => {
         useSourceFreshness.mockReturnValue({ cowork: "2026-09-28T00:00:00", copilotStudio: "2026-10-06T00:00:00", azure: undefined });
         render(<FreshnessLabel destination="consumption" />);
         expect(useSourceFreshness).toHaveBeenCalledWith(["cowork", "copilotStudio", "azure"]);
-        expect(screen.getByText("Data: Cowork to week of 28 Sept · Copilot Studio to 6 Oct")).toBeInTheDocument();
+        expect(screen.getByText("Data: Cowork to 28 Sept · Copilot Studio to 6 Oct")).toBeInTheDocument();
     });
 
     it("shows nothing while dates load, or when every query failed or came back blank", () => {
@@ -47,7 +47,7 @@ describe("FreshnessLabel", () => {
         useSourceFreshness.mockReturnValue({ auditLog: "2026-10-07T00:00:00", cowork: "2026-09-28T00:00:00" });
         render(<FreshnessLabel sources={["auditLog", "cowork"]} />);
         expect(useSourceFreshness).toHaveBeenCalledWith(["auditLog", "cowork"]);
-        expect(screen.getByText("Data: Audit log to 7 Oct · Cowork to week of 28 Sept")).toBeInTheDocument();
+        expect(screen.getByText("Data: Audit log to 7 Oct · Cowork to 28 Sept")).toBeInTheDocument();
     });
 
     it("uses dates already read rather than reading them again", () => {

@@ -103,7 +103,7 @@ const FOUNDRY_LABELS = [
     { id: "Department Tag", header: "Department tag", width: 160 },
 ] as const;
 
-/** The model spend Consumption Central always loads, shown when no whole-solution export is present. */
+/** Loaded model spend, shown when no whole-solution cost source is present. */
 function FoundryView({ currency }: { currency: string | undefined }) {
     const prefix = currencyPrefix(currency);
     const summary = useConsumptionSummary(foundrySummary());
@@ -292,8 +292,7 @@ function SolutionView({ filters, prefix }: { filters: readonly string[]; prefix:
 
 /**
  * The report's Azure page. It reads the whole-solution cost export when one
- * is loaded, and otherwise the Foundry model spend, so there is always
- * something to see.
+ * is loaded, otherwise loaded Foundry spend, or an explicit missing-source state.
  */
 export function AzureStage({ options }: { options: ConsumptionOptions | undefined }) {
     const source = useConsumptionSummary(azureSource());

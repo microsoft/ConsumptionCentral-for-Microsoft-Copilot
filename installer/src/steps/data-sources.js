@@ -63,6 +63,10 @@ export async function planDataSources(ctx) {
     'Choose how each source arrives. The API is read on every run; for an export, the card says where to download it. Skipped sources leave their page empty until you turn them on.',
     sourceCards(config.dataSources),
   );
+  if (config.apiOnly && (picked.modes.coworkCredits !== 'skip' || picked.modes.coworkTasks !== 'skip'
+      || Object.values(picked.modes).includes('csv'))) {
+    throw new Error('This API-only install cannot use Viva Insights or CSV exports. Keep those sources skipped.');
+  }
   config.dataSources = picked.modes;
   const fromCli = checkCsvFiles(ctx.csvFiles ?? [], picked.modes);
   const set = checkUploadSet([...fromCli, ...picked.files]);

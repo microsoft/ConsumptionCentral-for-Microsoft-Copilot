@@ -514,6 +514,14 @@ export function defaultDataSources() {
   return /** @type {DataSourceModes} */ (Object.fromEntries(DATA_SOURCES.map((s) => [s.id, s.defaultMode])));
 }
 
+/** An explicit API-only starting point; optional APIs still need their own access and opt-in. */
+export function apiOnlyDataSources() {
+  return /** @type {DataSourceModes} */ ({
+    ...Object.fromEntries(DATA_SOURCES.map((s) => [s.id, 'skip'])),
+    costManagement: 'api',
+  });
+}
+
 /**
  * Fills the gaps in a saved choice, and reads a saved CSV choice with its flow as the api mode.
  * @param {Partial<Record<string, string>> | undefined} saved

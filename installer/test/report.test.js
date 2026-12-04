@@ -6,6 +6,8 @@ import { emptyConfig } from '../src/config.js';
 import { applyPowerBiChoice, blockedSettings, planReview, POWER_BI_SETTINGS, powerBiChoice, reserveNames } from '../src/steps/plan.js';
 import { deployReport, ensureReports, reportsOn, reportsWanted, reportUrl } from '../src/steps/report.js';
 import { PBIR_SCHEMA, pbir, readTemplateReport, reportDefinition, reportSignature } from '../src/transform/report.js';
+import { API_DETAIL_PAGE, API_PAGE, withApiSourcePage } from '../src/transform/api-report.js';
+import { buildModel, loadTemplateModel } from '../src/transform/model.js';
 import { readZipEntries, readZipEntry } from '../src/transform/zip.js';
 import { fakeCtx, fakeFabric, fakeUi, httpError, realSources } from './fakes.js';
 
@@ -74,6 +76,58 @@ test("the Fabric template's report is PBIR: its definition and static resources,
   assert.ok(paths.every((p) => p.startsWith('definition/') || p.startsWith('StaticResources/')), paths.join(', '));
   assert.deepEqual(paths, [...paths].sort(), 'sorted, so the signature is stable');
   for (const p of parts.filter((x) => x.path.endsWith('.json'))) JSON.parse(p.data.toString('utf8'));
+});
+
+test('the API-only landing page binds only real model columns and does not change existing visuals', () => {
+  const file = /** @type {string} */ (realSources().modelFile);
+  const original = readTemplateReport(readFileSync(file));
+  const parts = withApiSourcePage(original);
+  const metadata = JSON.parse(/** @type {any} */ (parts.find((p) => p.path === 'definition/pages/pages.json')).data.toString());
+  assert.equal(metadata.activePageName, API_PAGE);
+  assert.equal(metadata.pageOrder[0], API_PAGE);
+  const model = loadTemplateModel(file).model;
+  for (const p of parts.filter((p) => p.path.startsWith(`definition/pages/${API_PAGE}/`) && p.path.endsWith('/visual.json'))) {
+    const visual = JSON.parse(p.data.toString()).visual;
+    for (const projection of visual.query?.queryState.Values.projections ?? []) {
+      const { Column: c } = projection.field;
+      assert.ok(c, 'raw columns, not implicit summing of overlapping API views');
+      if (c.Expression.SourceRef.Entity === 'Studio Entitlement Snapshot') continue;
+      const table = model.tables.find((t) => t.name === c.Expression.SourceRef.Entity);
+      assert.ok(table?.columns?.some((column) => column.name === c.Property), projection.queryRef);
+    }
+  }
+  for (const p of original.filter((p) => p.path !== 'definition/pages/pages.json')) {
+    assert.deepEqual(parts.find((next) => next.path === p.path), p);
+  }
+  assert.deepEqual(withApiSourcePage(parts), parts, 'repair is idempotent');
+});
+
+test('API resource and Azure billing detail is enabled only for configured APIs and uses current model fields', () => {
+  const file = /** @type {string} */ (realSources().modelFile);
+  const original = readTemplateReport(readFileSync(file));
+  const options = { studioReports: true, azure: true };
+  const parts = withApiSourcePage(original, options);
+  const template = loadTemplateModel(file);
+  const model = buildModel(template, { server: 'test.datawarehouse.fabric.microsoft.com', database: 'Test', studioReports: true }).model;
+  const visuals = parts.filter((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`) && p.path.endsWith('/visual.json'));
+  const entities = new Set();
+  for (const p of visuals) {
+    const visual = JSON.parse(p.data.toString()).visual;
+    for (const projection of visual.query?.queryState.Values.projections ?? []) {
+      const { Column: c } = projection.field;
+      assert.ok(c, 'overlapping billing views must not be implicitly summed');
+      entities.add(c.Expression.SourceRef.Entity);
+      const table = model.tables.find((t) => t.name === c.Expression.SourceRef.Entity);
+      assert.ok(table?.columns?.some((column) => column.name === c.Property), projection.queryRef);
+      if (c.Property === 'Agent_Name') assert.equal(projection.displayName, 'Resource');
+    }
+  }
+  assert.deepEqual([...entities].sort(), ['AzureSolutionSpend', 'CopilotPaygSpend', 'Credit Consumption (Agent)', 'Date']);
+  assert.deepEqual(withApiSourcePage(parts, options), parts);
+  const graphOnly = withApiSourcePage(parts);
+  assert.ok(!graphOnly.some((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`)));
+  const metadata = JSON.parse(/** @type {any} */ (graphOnly.find((p) => p.path === 'definition/pages/pages.json')).data.toString());
+  assert.ok(!metadata.pageOrder.includes(API_DETAIL_PAGE));
 });
 
 test("a template's report leaves out Desktop's copy of the AppSource visuals and everything else outside its definition", () => {

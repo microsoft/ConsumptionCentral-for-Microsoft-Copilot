@@ -19,6 +19,107 @@ The installer has two routes. Choose one in the browser, or with `--target fabri
 Most of this page is the Fabric route's. The other route has
 [its own section](#no-fabric-sharepoint--pax-route).
 
+## API-only Fabric setup (no Viva Insights)
+
+From a source checkout, use the terminal installer:
+
+```powershell
+node .\installer\bin\consumption-central-installer.js install --api-only --use-az --config .\cc-api-setup.json
+```
+
+`--api-only` selects the Microsoft Graph Copilot credit APIs and skips other sources by default.
+It is a saved install profile: it never enables the Viva credits Dataflow, Viva task exports or
+CSV uploads. The Graph collector needs the application permission
+`CopilotCostManagement.Read.All` with admin consent. It loads separate daily service, per-user
+service, monthly funding and tenant balance views; these overlap and must not be added together.
+Completed Graph Cowork and Work IQ weeks populate the existing Cowork consumption/cost views.
+Graph does **not** provide task categories, task outcomes, session duration or spending-policy limits.
+
+This profile requires secure credential storage in an accessible Key Vault or a pre-provisioned
+Fabric bearer-connection store; unlike the ordinary Fabric profile, it never defaults or falls
+back to putting credentials in notebook source.
+`--no-key-vault` and `--secret-in-notebook` are rejected. Reusing an existing app does not recover
+its secret: use the supported vault setup and explicitly approve any new credential or access.
+For Fabric bearer mode, the private install record uses `keyVault.mode: "fabric-connection"`.
+`notebookConnection.probeNotebookId` identifies the credential-store notebook and
+`notebookConnection.localConnectionId` is the Graph connection's **notebook-local** ID.
+If Azure is selected, `armLocalConnectionId` identifies a separate ARM-audience connection.
+The global connection IDs are not valid arguments to `notebookutils.connections.getCredential`.
+Create the approved service-principal Web connections with code-first access enabled, open
+the store notebook's **Connections** pane, connect each one, and choose **Add as code cell**
+to obtain its local ID. Do not run or print the returned credential. The tested public APIs
+and runtime methods do not expose a supported way to derive that local ID, so this is a
+one-time manual setup step, not an automated installer capability.
+
+Consumer notebooks use `getCredential(localId, storeNotebookId)` and validate the returned
+access token's audience, tenant, application and expiry. Fabric does not return the application
+secret through this API. A Graph access token must never be reused for ARM. Keep bindings
+intact: disconnecting and reconnecting changes the local ID. This mode does not supply a
+GitHub PAT; use Key Vault if the GitHub API source is required.
+
+Opt into other API sources explicitly, for example `--data studioCredits=reports` for the
+Power Platform preview reports path or `--data azureAi=api` for Azure billing.
+Studio reports require a delegated admin-user Power Platform connection, not a service principal.
+The feature report can include products other than Copilot Studio and does not provide per-user
+task facts. Azure Cost Management needs billing-scope read access independently of Entra admin roles;
+an access-denied query is not evidence of no spend.
+The Azure `Microsoft Copilot Studio` billing service also carries Cowork and other products.
+Product-specific totals use its `serviceName` tag; a missing tag stays **Unattributed**, not
+Studio. The service-level Azure fact and product-level PAYG fact overlap and must not be added.
+Studio credit quantities include only the verified Copilot Credit meter, not arbitrary meter units.
+
+The report opens on **API source data**. This page separates Graph service usage, funding and
+balances from Power Platform tenant entitlement snapshots. An entitlement-only snapshot is shown
+as such; it does not fabricate daily/resource usage or funding allocations. Snapshots are cumulative
+tenant balances and must not be summed across dates or added to feature or Graph totals.
+With Studio reports enabled, the model preserves the current daily resource details across month
+boundaries and relates their usage dates to the Date table; it does not discard older days by taking
+only the latest monthly snapshot. Legacy CSV-mode partitions are unchanged. The additional
+**API resources and billed costs** page shows those resources by product and, when Azure is
+enabled, separate actual service costs and product-attributed Copilot billing. It does not label
+every Power Platform resource as a Studio agent or combine overlapping cost and credit views.
+
+For an isolated test in an existing workspace, start a **new private install record**, choose a
+distinct Lakehouse/model/report name, and reuse only identities/credentials you are authorized to
+use. API-only SQL connections are database-specific so an existing deployment's connection is not
+repointed. Do not copy an old record's managed item IDs or secrets. The normal plan still requires
+approval before creating items, credentials or grants.
+
+To use a user's SQL sign-in instead of another app secret, record
+`semanticModel.connectionAuth: "user-oauth"`. After the model is deployed, create a new SQL
+OAuth2/Organizational-account connection for its exact server and Lakehouse database in the
+model's **Settings > Gateway and cloud connections**, sign in interactively, and record its
+`semanticModel.connectionId`. The installer validates the SQL target and OAuth2 credential
+type before binding. This mode never creates or rotates a model-connection app secret; renew
+the user's sign-in through the cloud connection when needed. It does not change notebook
+authentication. Public Core connection creation does not accept an OAuth2 credential payload,
+so initial user sign-in is a manual prerequisite.
+
+After the source collectors and pipeline complete:
+
+```powershell
+node .\installer\bin\consumption-central-installer.js check --use-az --config .\cc-api-setup.json
+```
+
+API-only checks require all selected model facts, including Graph per-user and completed-week
+Cowork facts. Empty facts or an unqueryable model leave acceptance **incomplete**, not successful
+zero usage. A successful check is not visual acceptance: open the bound report and app, verify
+their loaded data and source/unavailable states, and compare the separate API totals.
+
+An API-only install also deploys the **model-backed Fabric app**, after data checks pass, using
+`fabric-app\scripts\deploy.mjs`. It requires the app deployment tooling and authenticated app-publishing
+access described in [the Fabric app guide](../fabric-app/README.md). These are separate from Fabric
+workspace access. The install record's `fabricApp` section owns its distinct app name and ID; the
+installer never adopts another app's global deployment configuration. A failed or unconfirmed app
+deployment is not a successful complete install. To deploy or update that app after a successful load:
+
+```powershell
+node .\installer\bin\consumption-central-installer.js deploy-app --use-az --config .\cc-api-setup.json
+```
+
+If creation was interrupted without a confirmed ID, reconcile the app in Copilot Apps and set the
+confirmed `fabricApp.id` before retrying. Do not clear the pending flag and blindly create a duplicate.
+
 The Fabric route is a port of the [Analytics Hub](https://github.com/microsoft/AnalyticsHub-Dashboard)
 installer, cut down to Consumption Central's sources: the same sign-in, questions, plan, repair,
 update, uninstall and exe. The No Fabric route, its PAX refresh and the app step come from the
@@ -447,6 +548,12 @@ billed to Azure from each billing policy's subscription. It signs in as the app 
 which needs **Reader**, **Cost Management Reader** and **Monitoring Reader** on the subscription.
 The installer gives them when you can assign Azure roles; otherwise it says what to ask for.
 
+The notebook splits explicit Cost Management date ranges into disjoint windows of at most
+seven days and sends a stable `ClientType` header. Throttled requests honor `Retry-After` and
+the Cost Management quota-specific retry headers, including the client-type quota. A failed
+window fails the run instead of publishing a successful partial total. A server-requested
+delay longer than five minutes explicitly defers the run.
+
 ## Power BI report and viewers
 
 The installer publishes the `Consumption Central` report to the workspace from
@@ -847,7 +954,7 @@ is on, so only a new install needs `--target fabric` or `--target pax`.
 | `github-token` | Fabric: replace the GitHub token |
 | `access` | Who can view: the viewer group, its members and owners, its Build on the model, and the report share |
 | `upload <files…>` | Fabric: upload exports to the drop folder. `--run` loads them now. No Fabric: upload files to the SharePoint folder. `--folder` puts them in a subfolder |
-| `deploy-app` | No Fabric: deploy [the app](#the-app), or deploy it again |
+| `deploy-app` | Deploy this record's app: model-backed on Fabric, [CSV-backed](#the-app) on No Fabric |
 | `uninstall` | Fabric: delete the workspace and everything in it. No Fabric: see [Uninstalling this route](#uninstalling-this-route) |
 | `prereqs` | Check your roles, licences, capacity and Azure access. Changes nothing. `--target pax` checks the No Fabric route's |
 | `preview` | Write what would be deployed to a folder, without signing in |

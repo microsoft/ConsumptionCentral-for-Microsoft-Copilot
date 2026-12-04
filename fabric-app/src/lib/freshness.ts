@@ -75,9 +75,6 @@ export function describeLoadIssues(sources: readonly FreshnessSource[], loads: r
     return [...new Set(issues)];
 }
 
-/** Sources that report by week, so their last date starts a week rather than ending one. */
-const WEEKLY: ReadonlySet<FreshnessSource> = new Set(["cowork"]);
-
 /** The sources each page draws on, in the order its label lists them. */
 export const PAGE_SOURCES: Readonly<Record<DestinationId, readonly FreshnessSource[]>> = {
     executive: ["auditLog"],
@@ -121,7 +118,7 @@ export function describeFreshness(
     const parts = sources.flatMap((source) => {
         const date = formatFreshnessDate(dates[source], today);
         if (!date) return [];
-        return [`${FRESHNESS_LABELS[source]} to ${WEEKLY.has(source) ? "week of " : ""}${date}`];
+        return [`${FRESHNESS_LABELS[source]} to ${date}`];
     });
     return parts.length > 0 ? parts.join(" · ") : undefined;
 }

@@ -79,7 +79,7 @@ export function useTableQuery(
                 : undefined,
         [result.data, result.columnMetadata, source.columnMetadata],
     );
-    const error = result.data?.status === "error" ? result.data.error.message : undefined;
+    const error = result.data?.status === "error" ? result.data.error.message : result.error?.message;
     return { table, error, isLoading: !table && !error, refetch: result.refetch, notFilteredBy: result.notFilteredBy };
 }
 
@@ -111,7 +111,7 @@ export function useTablePartsQuery<P extends string>(
         const columnMetadata = result.columnMetadata ?? source.columnMetadata;
         return new Map(parts.map((part) => [part, toDataTable(split[part], columnMetadata)]));
     }, [result.data, result.columnMetadata, parts, source.columnMetadata]);
-    const error = result.data?.status === "error" ? result.data.error.message : undefined;
+    const error = result.data?.status === "error" ? result.data.error.message : result.error?.message;
     const { refetch, notFilteredBy } = result;
     return useMemo(() => {
         const each = parts.map((part): [P, TableResult] => {
@@ -145,7 +145,7 @@ export function useSummaryQuery(
     return {
         row,
         loaded: result.data?.status === "success",
-        error: result.data?.status === "error" ? result.data.error.message : undefined,
+        error: result.data?.status === "error" ? result.data.error.message : result.error?.message,
         refreshing: result.isRefreshing,
         refetch: result.refetch,
         notFilteredBy: result.notFilteredBy,

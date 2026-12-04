@@ -1,14 +1,42 @@
 // GitHub Copilot is left out: this page covers Cowork / Work IQ, Copilot
-// Studio and Azure. The sort keeps the report's product order.
+// Studio and Azure. Azure solution spend replaces, never adds to, legacy
+// model-only spend. Copilot PAYG is a separate billing view, not another total.
 EVALUATE
+VAR _Lo = [Reporting Start]
+VAR _Hi = [Reporting End]
+VAR _HasSolution =
+    CALCULATE(COUNTROWS('AzureSolutionSpend'), REMOVEFILTERS('Date'), REMOVEFILTERS('Reporting Date')) > 0
+VAR _SolutionWindow =
+    FILTER(ALL('AzureSolutionSpend'[UsageDate]),
+        'AzureSolutionSpend'[UsageDate] >= _Lo && 'AzureSolutionSpend'[UsageDate] <= _Hi)
+VAR _SolutionCurrencies =
+    CALCULATE(DISTINCTCOUNT('AzureSolutionSpend'[Currency]), REMOVEFILTERS('Date'), KEEPFILTERS(_SolutionWindow))
+VAR _AzureCost =
+    IF(_HasSolution,
+        IF(_SolutionCurrencies = 1,
+            CALCULATE([Azure Selected Cost], REMOVEFILTERS('Date'), KEEPFILTERS(_SolutionWindow))),
+        [Reporting Foundry Cost])
+VAR _SolutionFirst = CALCULATE(MIN('AzureSolutionSpend'[UsageDate]), REMOVEFILTERS('Date'), REMOVEFILTERS('Reporting Date'))
+VAR _SolutionLast = CALCULATE(MAX('AzureSolutionSpend'[UsageDate]), REMOVEFILTERS('Date'), REMOVEFILTERS('Reporting Date'))
+VAR _SolutionRows = CALCULATE(COUNTROWS('AzureSolutionSpend'), REMOVEFILTERS('Date'), KEEPFILTERS(_SolutionWindow))
+VAR _AzureCoverage =
+    SWITCH(TRUE(),
+        NOT(_SolutionRows > 0), "No rows in selected dates",
+        _SolutionFirst > _Lo || _SolutionLast < _Hi, "Partial date coverage",
+        "Date span covered")
+        & " | source " & FORMAT(_SolutionFirst, "yyyy-MM-dd") & " to " & FORMAT(_SolutionLast, "yyyy-MM-dd")
+RETURN
 SELECTCOLUMNS(
     FILTER('Reporting Product', 'Reporting Product'[Product] <> "GitHub Copilot"),
-    "Product", 'Reporting Product'[Product],
+    "Product", IF(_HasSolution && 'Reporting Product'[Product] = "Azure AI Foundry", "Azure solution", 'Reporting Product'[Product]),
     "Product Sort",
         SWITCH('Reporting Product'[Product], "Cowork / Work IQ", 1, "Copilot Studio", 2, "Azure AI Foundry", 3, 9),
     "Credits", [Reporting Product Credits],
-    "Cost", [Reporting Product Cost],
-    "Cost Basis", [Reporting Cost Basis],
-    "Coverage", [Reporting Coverage]
+    "Cost", IF('Reporting Product'[Product] = "Azure AI Foundry", _AzureCost, [Reporting Product Cost]),
+    "Cost Basis",
+        IF(_HasSolution && 'Reporting Product'[Product] = "Azure AI Foundry",
+            IF(_SolutionCurrencies > 1, "Multiple billing currencies; select one on Azure", "Azure solution cost; selected billing basis"),
+            [Reporting Cost Basis]),
+    "Coverage", IF(_HasSolution && 'Reporting Product'[Product] = "Azure AI Foundry", _AzureCoverage, [Reporting Coverage])
 )
 ORDER BY [Product Sort] ASC

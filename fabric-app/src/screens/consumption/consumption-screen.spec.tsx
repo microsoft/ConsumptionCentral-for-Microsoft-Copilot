@@ -32,6 +32,13 @@ afterEach(() => {
 });
 
 describe("ConsumptionScreen when its slicer choices fail", () => {
+    it("keeps individual source states visible when every usage source is empty", () => {
+        useConsumptionTable.mockReturnValue({ table: undefined, isLoading: true, refetch: vi.fn() });
+        useConsumptionSummary.mockReturnValue({ row: { "[Cowork Rows]": null, "[Studio Rows]": null, "[Azure Rows]": null }, loaded: true });
+        render(<ConsumptionScreen />);
+        expect(screen.getByRole("heading", { name: "Consumption overview" })).toBeTruthy();
+        expect(screen.queryByText("No consumption yet")).toBeNull();
+    });
     it("keeps every stage when Power BI is only busy, with a retry for the choices", () => {
         const refetch = vi.fn();
         useConsumptionTable.mockReturnValue({ table: undefined, error: "Too many requests", isLoading: false, refetch });

@@ -10,6 +10,9 @@ import {
     CONSUMPTION_COWORK,
     CONSUMPTION_REPORTING,
     CONSUMPTION_STUDIO_AGENT,
+    CONSUMPTION_STUDIO_RESOURCE,
+    CONSUMPTION_STUDIO_DATED_RESOURCE,
+    CONSUMPTION_STUDIO_PEOPLE,
     consumptionOrgAttribute,
     defaultProfile,
     FEEDBACK,
@@ -34,6 +37,27 @@ const ACTIVE: FilterState = {
 };
 
 describe("resolveFilters", () => {
+    it("filters dated Studio resources across month boundaries without dating legacy or per-user snapshots", () => {
+        const state = { ...ACTIVE, dateRange: { preset: "custom" as const, from: "2026-11-26", to: "2026-12-02" } };
+        const resolved = resolveFilters(CONSUMPTION_STUDIO_DATED_RESOURCE, state, ["dateRange"]);
+        expect(resolved.notFilteredBy).toEqual([]);
+        expect(resolved.expressions).toHaveLength(1);
+        expect(resolved.expressions[0]).toContain("'Date'[Date]");
+        expect(resolved.expressions[0]).toContain("DATE(2026, 11, 26)");
+        expect(resolved.expressions[0]).toContain("DATE(2026, 12, 2)");
+        for (const profile of [CONSUMPTION_STUDIO_RESOURCE, CONSUMPTION_STUDIO_PEOPLE]) {
+            const snapshot = resolveFilters(profile, state, ["dateRange"]);
+            expect(snapshot.expressions).toEqual([]);
+            expect(snapshot.notFilteredBy).toHaveLength(1);
+        }
+    });
+
+    it("does not apply an agent identity filter to untyped Studio resource reports", () => {
+        expect(resolveFilters(CONSUMPTION_STUDIO_RESOURCE, ACTIVE, ["agentNames"])).toEqual({
+            expressions: [],
+            notFilteredBy: [{ key: "agentNames", reason: expect.stringMatching(/resources, not verified agents/) }],
+        });
+    });
     it("gives every active filter on ValueLens as the report's own slicer would", () => {
         const { expressions, notFilteredBy } = resolveFilters(VALUE_LENS, ACTIVE, FILTER_KEYS);
         expect(expressions).toEqual(FILTER_KEYS.map((key) => filterExpression(ACTIVE, key)));
@@ -152,7 +176,7 @@ describe("resolveFilters under the tenant's default dates", () => {
     });
 
     it("keeps every date on Consumption Central, saying so only on a large tenant", () => {
-        for (const profile of [CONSUMPTION_REPORTING]) {
+        for (const profile of [CONSUMPTION_REPORTING, CONSUMPTION_STUDIO_DATED_RESOURCE]) {
             const large = resolveFilters(profile, tenantDefaultFilters, ["dateRange"], { largeTenant: true });
             expect(large.expressions).toEqual([]);
             expect(large.notFilteredBy).toHaveLength(1);

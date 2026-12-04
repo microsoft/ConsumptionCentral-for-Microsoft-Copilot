@@ -1,0 +1,8 @@
+EVALUATE
+ROW(
+    "Tenant Rows", COUNTROWS('Credit Consumption (Tenant)'),
+    "Agent Rows", CALCULATE(COUNTROWS('Credit Consumption (Agent)'), KEEPFILTERS('Credit Consumption (Agent)'[Product] = "Copilot Studio")),
+    "User Rows", COUNTROWS('Credit Consumption (User)'),
+    "Model Rows", COUNTROWS(FILTER('Credit Consumption (Agent)', 'Credit Consumption (Agent)'[Product] = "Copilot Studio" && LEN(TRIM('Credit Consumption (Agent)'[LLM_Model])) > 0)),
+    "Feature Rows", COUNTROWS(FILTER('Credit Consumption (Agent)', 'Credit Consumption (Agent)'[Product] = "Copilot Studio" && LEN(TRIM('Credit Consumption (Agent)'[Billable_Feature])) > 0))
+)

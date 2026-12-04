@@ -10,6 +10,7 @@ import { ChoiceMenu } from "@/components/choice-menu";
 import { stageAnchor } from "@/components/destinations";
 import { KpiCard, KpiStat } from "@/components/kpi-card";
 import { NotFilteredHint } from "@/components/not-filtered-hint";
+import { QueryEmpty, QueryError, QueryLoading } from "@/components/query-states";
 import { OnDemand } from "@/components/on-demand";
 import { Section } from "@/components/section";
 import { SegmentedControl } from "@/components/segmented-control";
@@ -34,7 +35,7 @@ import {
 } from "@/queries/consumption";
 import { billedText, readAzureBilling } from "./azure-billing";
 import { coworkLimitState } from "./cowork-limit";
-import { CREDIT_CURRENCY, LENSES, moneyCell, standalone, useConsumptionSummary, useConsumptionTable } from "./data";
+import { CREDIT_CURRENCY, LENSES, moneyCell, standalone, useConsumptionSummary, useConsumptionTable, type SummaryResult } from "./data";
 import { COWORK_COST_HEADLINE, COWORK_CREDITS_HEADLINE } from "./headlines";
 import { ChartPanel, KpiRowState, NoteCard, RollupGrid, type TreeColumn } from "@/components/report-panels";
 
@@ -61,13 +62,27 @@ const COST_COLUMNS: readonly TreeColumn[] = [
 interface CoworkStageProps {
     options: ConsumptionOptions | undefined;
     rates: string | undefined;
+    sources?: SummaryResult;
 }
 
 /**
  * The report's two Cowork / Work IQ pages as one stage: what was consumed,
  * then what it cost, prepaid capacity first and pay-as-you-go after it.
  */
-export function CoworkStage({ options, rates }: CoworkStageProps) {
+export function CoworkStage({ sources, ...props }: CoworkStageProps) {
+    if (sources && (sources.error !== undefined || !sources.loaded || (readNumber(sources.row, "[Cowork Rows]") ?? 0) === 0)) {
+        return (
+            <Section id={stageAnchor("cowork-credits")} title="Cowork / Work IQ" description="Per-user credits from Microsoft Graph or a supported credit export.">
+                {sources.error !== undefined ? <QueryError message={sources.error} onRetry={sources.refetch} />
+                    : !sources.loaded ? <QueryLoading />
+                    : <QueryEmpty title="No Cowork credit source loaded" description="Load the Microsoft Graph per-user credit report and refresh the semantic model. Missing credit rows are not evidence of zero usage." />}
+            </Section>
+        );
+    }
+    return <CoworkContent {...props} />;
+}
+
+function CoworkContent({ options, rates }: CoworkStageProps) {
     const [lens, setLens] = useState<ConsumptionLens>("consumption");
     const [period, setPeriod] = useState<string>();
     const [service, setService] = useState<string>();
@@ -145,13 +160,18 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                 </div>
             }
         >
+            <p className="text-300 text-muted-foreground">
+                Microsoft Graph per-user credits are a supported source; Viva Insights is not required.
+                Graph does not report Cowork task categories, so task mix is unavailable, not zero.
+            </p>
             <NotFilteredHint from={[summary.notFilteredBy, weekly.notFilteredBy, azure ? azureBilling.notFilteredBy : undefined]} />
+            {azureBilling.error !== undefined && <QueryError message={azureBilling.error} onRetry={azureBilling.refetch} />}
             <KpiRowState
                 summary={summary}
                 count={5}
                 className={KPI_GRID}
                 emptyTitle="No Cowork credits"
-                emptyDescription="Consumption Central has no Cowork or Work IQ credit rows for this period. Check that the credit export has loaded."
+                emptyDescription="No credit rows matched this period. Check that the Graph per-user report or supported credit export has loaded."
             >
                 {cost ? (
                     <>
@@ -231,8 +251,8 @@ export function CoworkStage({ options, rates }: CoworkStageProps) {
                 headline={cost ? COWORK_COST_HEADLINE : COWORK_CREDITS_HEADLINE}
                 subtitle={
                     cost
-                        ? "Prepaid and pay-as-you-go cost for each week in the period"
-                        : "Credits each week, across every week the export holds"
+                        ? "Estimated prepaid and pay-as-you-go cost for each week in the period"
+                        : "Reported credits grouped by week; the source may report daily"
                 }
                 emptyTitle="No weekly credits"
                 emptyDescription="The credit export has no weeks for this service yet."
