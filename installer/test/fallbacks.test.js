@@ -33,6 +33,7 @@ import {
 import { deployModel } from '../src/steps/model.js';
 import { removeRetired } from '../src/steps/secrets.js';
 import { askAppId, confirmPlan, planAdminPack, planKeyVault, planReview, reserveNames } from '../src/steps/plan.js';
+import { apiOnlyDataSources } from '../src/uploads.js';
 import { fakeCtx, fakeFabric, fakeGraph, fakeUi, httpError } from './fakes.js';
 
 /** Graph calls without the per-run ref in a new secret's name. @param {string[]} calls */
@@ -428,6 +429,18 @@ test('notebook mode: the secret is never written into a workspace connected to G
   await assert.rejects(ensureNotebooks(t.ctx), /connected to Git/);
   assert.deepEqual(graph.calls, [], 'no secret is made');
   assert.ok(fabric.items.every((i) => !/secret-\d/.test(String(i.content))));
+
+  // The API-only default (Graph credit APIs) is refused the same way.
+  const apiGit = fakeFabric();
+  apiGit.git.gitConnectionState = 'Connected';
+  const apiGraph = fakeGraph();
+  const api = fakeCtx({ fabric: apiGit.api, graph: apiGraph.api, ui: fakeUi().ui });
+  api.config.apiOnly = true;
+  Object.assign(api.config.dataSources, apiOnlyDataSources());
+  api.config.app = { ...api.config.app, appId: 'app-1', objectId: 'obj-1' };
+  api.config.keyVault = { secretName: 'consumption-central-client-secret', mode: 'notebook' };
+  await assert.rejects(ensureNotebooks(api.ctx), /connected to Git/);
+  assert.deepEqual(apiGraph.calls, [], 'no secret is made for API-only either');
 
   // A lookup that fails doesn't block the install.
   const flaky = fakeFabric();

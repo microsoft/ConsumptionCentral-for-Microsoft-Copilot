@@ -164,9 +164,6 @@ export async function preflight(ctx) {
     if (!(err instanceof HttpError)) throw err;
   }
   if (!subscriptions.length && secretWanted(ctx.config.dataSources) && !ctx.config.keyVault.uri && !['notebook', 'fabric-connection'].includes(secretMode(ctx.config))) {
-    if (ctx.config.apiOnly) {
-      throw new Error('API-only installs require secure credential storage. Configure an accessible existing Key Vault or an approved Azure subscription for one; the installer will not fall back to inline notebook secrets.');
-    }
     const kept = keptSecrets(ctx.config);
     const what = listJoin(kept);
     if (ctx.useKeyVault) {
@@ -361,9 +358,6 @@ export async function planCommercialTerms(ctx, pre) {
  */
 export async function plan(ctx, pre, section) {
   const { ui, config, api } = ctx;
-  if (config.apiOnly && secretMode(config) === 'notebook') {
-    throw new Error('API-only installs require secure credential storage; configure Key Vault instead of inline notebook secrets.');
-  }
   const advanced = () => !!section || asksAdvanced(ctx);
   const editing = (/** @type {string} */ id) => !section || section === id;
 
@@ -714,7 +708,7 @@ const NO_VAULT_DESCRIPTION = 'Nothing in Azure. Anyone with a role in the worksp
 export function defaultsToNoVault(ctx) {
   const { config } = ctx;
   const kv = config.keyVault;
-  if (config.apiOnly || ctx.useKeyVault || flowIdentity(config) === 'app') return false;
+  if (ctx.useKeyVault || flowIdentity(config) === 'app') return false;
   return !kv.uri && !kv.mode && !kv.name && !kv.id && !kv.subscriptionId;
 }
 
@@ -774,7 +768,6 @@ async function askResourceGroup(ctx, subscriptionId, askFirst = asksAdvanced(ctx
  */
 async function confirmNotebookMode(ctx, byDefault = false) {
   const { ui, config } = ctx;
-  if (config.apiOnly) throw new Error('API-only installs require secure credential storage; inline notebook secrets are not supported.');
   const kept = keptSecrets(config);
   const what = listJoin(kept);
   const forNotebooks = appWanted(config.dataSources);

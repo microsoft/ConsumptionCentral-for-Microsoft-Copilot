@@ -5,9 +5,8 @@ import { VIEWER_GROUP_NAME } from '../src/steps/access.js';
 import {
   APP_NAME, billingScopeFrom, confirmPlan, defaultsToNoVault, KEEP_AWAKE, plan, planCommercialTerms, planGithub, planKeyVault, planReview, validateBillingScope, validateEnterprise,
 } from '../src/steps/plan.js';
-import { COWORK_TASKS_DIR, UPLOAD_DIR } from '../src/uploads.js';
+import { apiOnlyDataSources, COWORK_TASKS_DIR, UPLOAD_DIR } from '../src/uploads.js';
 import { fakeCtx, fakeUi } from './fakes.js';
-import { ensureIdentity } from '../src/steps/identity.js';
 
 const SUB_PAYG = '00000000-0000-0000-0000-00000000000a';
 const SUB_AI = '00000000-0000-0000-0000-00000000000b';
@@ -22,14 +21,34 @@ const SCOPE_QUESTION = 'Which billing scope should it read the credit rate from?
 /** @type {import('../src/steps/plan.js').Preflight} */
 const PRE = { capacities: [], subscriptions: [], roles: [], canConsent: true, canCreateApps: true };
 
-test('API-only setup never defaults or falls back to inline notebook secrets', async () => {
-  const { ctx, config } = fakeCtx();
+test('API-only setup defaults to no Key Vault, with the plain-text warning, like any new Fabric install', async () => {
+  const t = fakeUi();
+  const seen = recordSelects(t);
+  const { ctx, config } = newInstall({ ui: t.ui });
   config.apiOnly = true;
-  config.keyVault = { secretName: 'private-test' };
-  assert.equal(defaultsToNoVault(ctx), false);
-  config.keyVault.mode = 'notebook';
-  await assert.rejects(plan(ctx, PRE), /secure credential storage/);
-  await assert.rejects(ensureIdentity(ctx, { canConsent: false }), /secure credential storage/);
+  Object.assign(config.dataSources, apiOnlyDataSources(), { azureAi: 'api', orgData: 'api' });
+  config.consumption = { ...config.consumption, azureSubscriptionId: SUB_AI };
+  assert.equal(defaultsToNoVault(ctx), true);
+  await plan(ctx, PRE, 'identity');
+  const home = seen.find((s) => /^Where should .* go\?$/.test(s.message));
+  assert.ok(home, 'asks where the secret goes');
+  assert.deepEqual(home.choices.map((c) => c.value), ['notebook', 'keyvault']);
+  assert.equal(home.def, 'notebook');
+  assert.ok(t.asked.some((q) => /in the notebooks, with no Key Vault\?$/.test(q)));
+  assert.equal(config.keyVault.mode, 'notebook');
+  assert.match(t.text(), /No Key Vault: .* written into the notebooks as plain text\./);
+
+  const yes = fakeUi({ yes: true });
+  const unattended = newInstall({ ui: yes.ui });
+  unattended.config.apiOnly = true;
+  Object.assign(unattended.config.dataSources, apiOnlyDataSources());
+  await plan(unattended.ctx, PRE, 'identity');
+  assert.equal(unattended.config.keyVault.mode, 'notebook', '--yes takes the default');
+
+  const vault = newInstall();
+  vault.config.apiOnly = true;
+  vault.ctx.useKeyVault = true;
+  assert.equal(defaultsToNoVault(vault.ctx), false, '--key-vault still chooses a vault');
 });
 
 /**

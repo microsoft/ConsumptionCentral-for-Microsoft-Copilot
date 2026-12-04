@@ -63,8 +63,12 @@ test('API-only starts with Graph, no Viva or CSV, persists, and accepts independ
   ]) assert.throws(() => cli('--api-only', ...extra), /API|api-only/);
   assert.throws(() => cli('update', '--api-only'), /goes with install or preview/);
   assert.throws(() => cli('--api-only', '--target', 'pax'), /Fabric route/);
-  assert.throws(() => cli('--api-only', '--no-key-vault'), /secure credential storage/);
-  assert.throws(() => cli('--api-only', '--secret-in-notebook'), /secure credential storage/);
+  for (const flag of ['--no-key-vault', '--secret-in-notebook']) {
+    const args = cli('--api-only', flag);
+    assert.equal(args.apiOnly, true);
+    assert.equal(args.secretInNotebook, true);
+  }
+  assert.equal(cli('--api-only', '--key-vault').useKeyVault, true);
 });
 
 test('cli: --github-enterprise and --billing-scope go with install or preview, trimmed', () => {
