@@ -123,6 +123,9 @@ test('API resource and Azure billing detail is enabled only for configured APIs 
     }
   }
   assert.deepEqual([...entities].sort(), ['AzureSolutionSpend', 'CopilotPaygSpend', 'Credit Consumption (Agent)', 'Date']);
+  const solution = JSON.parse(/** @type {any} */ (visuals.find((p) => p.path.endsWith('/api_azure_solution/visual.json'))).data.toString());
+  assert.match(solution.visual.visualContainerObjects.title[0].properties.text.expr.Literal.Value, /Not filtered by Date/,
+    'the supporting-service fact has no Date relationship, so its title must disclose the slicer exclusion');
   assert.deepEqual(withApiSourcePage(parts, options), parts);
   const graphOnly = withApiSourcePage(parts);
   assert.ok(!graphOnly.some((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`)));

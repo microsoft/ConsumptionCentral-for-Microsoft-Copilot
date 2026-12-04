@@ -71,7 +71,7 @@ export function withApiSourcePage(parts, options = {}) {
     detailY += detailHeight + 20;
   }
   if (options.azure) {
-    detailTables.push(table('api_azure_solution', detailY, 'Azure: actual billed AI and supporting services, not token estimates',
+    detailTables.push(table('api_azure_solution', detailY, 'Azure: actual billed AI and supporting services (Not filtered by Date)',
       'AzureSolutionSpend', ['UsageDate', 'ServiceName', 'ServiceCategory', 'ActualCost', 'Currency'],
       { page: API_DETAIL_PAGE, height: detailHeight }));
     detailY += detailHeight + 20;
