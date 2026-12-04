@@ -62,6 +62,34 @@ import byGroupRows from "./__fixtures__/cowork-by-group.rows.json";
 import breakdownFixture from "./__fixtures__/studio-breakdown.rows.json";
 import usersRows from "./__fixtures__/studio-users.rows.json";
 
+describe("explicit source profile queries", () => {
+    it("does not probe disabled optional Studio or Azure facts for the Graph-only profile", () => {
+        const queries = [
+            consumptionByProduct(false, false).query,
+            consumptionNotes(false).query,
+            consumptionSources(false, false).query,
+            consumptionOptions(false, false).query,
+            consumptionDates(false, false).query,
+        ];
+        for (const query of queries) {
+            expect(query).not.toMatch(/Studio Period|Credit Consumption|Studio Entitlement|AzureSolutionSpend|AzureAiSpend|Azure Cost Basis/);
+        }
+        expect(consumptionSources(false, false).query).toContain('"Studio Rows", BLANK()');
+        expect(consumptionSources(false, false).query).toContain('"Azure Rows", BLANK()');
+        expect(consumptionByProduct(false, false).query).toContain("'Reporting Product'[Product] = \"Cowork / Work IQ\"");
+        expect(consumptionDates(false, false).query).toContain("CreditsWeekly[MetricDate]");
+    });
+
+    it("keeps explicitly selected Azure separate from unselected Studio reports", () => {
+        expect(consumptionSources(false, true).query).toContain("COUNTROWS('AzureSolutionSpend')");
+        expect(consumptionSources(false, true).query).not.toContain("Credit Consumption");
+        expect(consumptionByProduct(false, true).query).toContain('IN {"Cowork / Work IQ", "Azure AI Foundry"}');
+        expect(consumptionOptions(false, true).query).not.toContain("'Studio Period'");
+        expect(consumptionOptions(true, false).query).toContain("'Studio Period'");
+        expect(consumptionOptions(true, false).query).not.toContain("'Azure Cost Basis'");
+    });
+});
+
 const modules = [
     { name: "consumptionDates", factory: () => consumptionDates(), columns: liveColumns.consumptionDates },
     { name: "consumptionByProduct", factory: () => consumptionByProduct(), columns: liveColumns.consumptionByProduct },

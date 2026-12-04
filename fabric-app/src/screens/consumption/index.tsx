@@ -13,6 +13,7 @@ import { QueryError } from "@/components/query-states";
 import { SourceError } from "@/components/source-states";
 import { isBusyMessage } from "@/lib/query-scheduler";
 import { readText } from "@/lib/summary-row";
+import { azureEnabled, studioCreditsEnabled, studioReportsEnabled } from "@/lib/runtime-config";
 import {
     azureMode,
     azureSource,
@@ -48,15 +49,18 @@ export function ConsumptionScreen() {
 }
 
 function ConsumptionPage() {
-    const optionsResult = useConsumptionTable(consumptionOptions());
+    const reports = studioReportsEnabled();
+    const azureSelected = azureEnabled();
+    const optionsResult = useConsumptionTable(consumptionOptions(reports, azureSelected));
     const options = useMemo(
         () => (optionsResult.table ? readConsumptionOptions(optionsResult.table) : undefined),
         [optionsResult.table],
     );
-    const notes = useConsumptionSummary(consumptionNotes());
+    const notes = useConsumptionSummary(consumptionNotes(azureSelected, reports));
     const rates = readText(notes.row, "[Rates In Use]");
-    const sources = useConsumptionSummary(consumptionSources());
-    const azureResult = useConsumptionSummary(azureSource());
+    const sources = useConsumptionSummary(consumptionSources(reports, azureSelected));
+    const azureProbe = azureSource();
+    const azureResult = useConsumptionSummary(azureSelected ? azureProbe : { ...azureProbe, query: "" });
     const azure = useMemo(() => azureMode(azureResult.row), [azureResult.row]);
     const { show, inPack } = useStageFilter();
     const azureCurrency =
@@ -84,8 +88,8 @@ function ConsumptionPage() {
             {show("budget-runway") && <BudgetRunwayStage options={options} azure={azure} azureSource={azureResult} sources={sources.row} />}
             {show("cowork-credits") && <CoworkStage options={options} rates={rates} sources={sources} />}
             {show("chargeback") && <ChargebackStage options={options} rates={rates} />}
-            {show("studio-credits") && <StudioStage options={options} rates={rates} />}
-            {show("azure-spend") && <AzureStage options={options} />}
+            {(reports || studioCreditsEnabled() || azureSelected) && show("studio-credits") && <StudioStage options={options} rates={rates} />}
+            {azureSelected && show("azure-spend") && <AzureStage options={options} />}
         </div>
     );
 }

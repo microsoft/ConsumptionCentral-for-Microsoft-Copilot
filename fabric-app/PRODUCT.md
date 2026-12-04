@@ -28,10 +28,15 @@ prices, rates and budgets) are edited in the app.
   applies. The app keeps no copy of the data; results are cached in memory for the visit.
 - Each view asks for the grain it needs, using the models' own DAX measures. It never pulls raw
   rows: the Execute Queries API caps a query at 100,000 rows.
-- Optional pages and products show only when their data or model is there. The joined app works
+- Optional ValueLens pages and products show only when their data or model is there. The joined app works
   with only one product installed.
 - Consumption Central supports Graph per-user credits without Viva Insights; task categories
   are not available from that API. Missing consumption sources are unknown, not zero.
+- Consumption Central defaults to Graph-only, app-registration-based collection. Optional
+  licensing snapshots (`app.features.studioCredits`), delegated Studio detail
+  (`app.features.studioReports`) and Azure (`app.features.azure`) require explicit literal
+  `true` configuration; missing flags mean disabled, even with stale tables. Disabled optional
+  sources add no setup nags, tabs, overview products or runway cards.
 - Studio entitlement snapshots show tenant-wide cumulative balances separately from dated
   consumption. They never imply per-agent, per-user, model or feature usage, daily trends, or runway.
 

@@ -8,6 +8,9 @@ import { StudioSnapshot } from "./studio-snapshot";
 import { AzureBilledPanel } from "./azure-billed";
 
 const state = vi.hoisted(() => ({
+    reportsEnabled: false,
+    creditsEnabled: false,
+    azureEnabled: false,
     sources: {} as Record<string, unknown>,
     snapshotError: undefined as string | undefined,
     billingError: undefined as string | undefined,
@@ -21,6 +24,11 @@ const state = vi.hoisted(() => ({
     refetch: vi.fn(),
 }));
 
+vi.mock("@/lib/runtime-config", () => ({
+    studioReportsEnabled: () => state.reportsEnabled,
+    studioCreditsEnabled: () => state.creditsEnabled,
+    azureEnabled: () => state.azureEnabled,
+}));
 vi.mock("./data", async (original) => ({
     ...(await original<typeof import("./data")>()),
     useConsumptionSummary: (source: { query: string }) => {
@@ -45,6 +53,9 @@ vi.mock("@/hooks/theme.context", () => ({ useThemeContext: () => ({ theme: { for
 
 beforeEach(() => {
     state.sources = {};
+    state.reportsEnabled = false;
+    state.creditsEnabled = false;
+    state.azureEnabled = false;
     state.asked.length = 0;
     state.snapshotError = undefined;
     state.billingError = undefined;
@@ -57,7 +68,44 @@ beforeEach(() => {
     state.refetch.mockClear();
 });
 
-describe("Studio API-only source grains", () => {
+describe("default app-only Studio view", () => {
+    it.each([false, true])("never queries disabled optional reports even when stale report data exists=%s", (staleData) => {
+        if (staleData) state.sources = { "[Tenant Rows]": 77, "[Agent Rows]": 77, "[User Rows]": 77, "[Feature Rows]": 77 };
+        state.sourceError = "403: optional delegated report unavailable";
+        render(<StudioStage options={undefined} rates={undefined} />);
+        expect(state.asked).not.toContain(studioSources().query);
+        expect(state.asked).not.toContain(studioEntitlementSnapshot().query);
+        expect(state.asked).not.toContain(studioDaily().query);
+        expect(state.asked).not.toContain(studioResources().query);
+        expect(state.asked).not.toContain(studioUsers().query);
+        expect(screen.queryByText(state.sourceError)).toBeNull();
+        for (const label of ["Optional Studio reports", "Model consumption unavailable", "Feature consumption unavailable", "User consumption unavailable", "No Studio entitlement snapshot loaded", "No dated tenant totals loaded"]) {
+            expect(screen.queryByText(label)).toBeNull();
+        }
+        expect(state.asked).toHaveLength(0);
+        expect(screen.queryByText("Copilot Studio")).toBeNull();
+    });
+
+    it("preserves core billing errors without asking for optional report setup", () => {
+        state.azureEnabled = true;
+        state.billingError = "403 Forbidden: Azure billing unavailable";
+        render(<StudioStage options={undefined} rates={undefined} />);
+        expect(screen.getByText(state.billingError)).toBeTruthy();
+        expect(screen.queryByText("Optional Studio reports")).toBeNull();
+    });
+
+    it("enables snapshot independently without querying delegated reports or unselected Azure", () => {
+        state.creditsEnabled = true;
+        state.snapshotError = "503 snapshot source unavailable";
+        render(<StudioStage options={undefined} rates={undefined} />);
+        expect(state.asked).toEqual([studioEntitlementSnapshot().query]);
+        expect(screen.getByText(state.snapshotError)).toBeTruthy();
+        expect(screen.queryByText("Optional Studio reports")).toBeNull();
+    });
+});
+
+describe("explicitly opted-in Studio report source grains", () => {
+    beforeEach(() => { state.reportsEnabled = true; state.azureEnabled = true; });
     it("waits for resource date capability before querying potentially unfiltered resource totals", () => {
         state.sources = { "[Agent Rows]": dailyRows.length };
         state.resourceDatesLoading = true;
@@ -100,9 +148,9 @@ describe("Studio API-only source grains", () => {
 
     it("never queries daily/agent usage for an empty consumption source or treats it as zero", () => {
         render(<StudioStage options={undefined} rates={undefined} />);
-        expect(screen.getByText("No dated Studio consumption loaded")).toBeTruthy();
-        expect(screen.getByText(/Agent, user, model and feature usage are unavailable/)).toBeTruthy();
-        expect(state.asked).toContain(studioEntitlementSnapshot().query);
+        expect(screen.getByText("No optional Studio reports loaded")).toBeTruthy();
+        expect(screen.getByText(/Resource, user, model and feature usage are unavailable/)).toBeTruthy();
+        expect(state.asked).not.toContain(studioEntitlementSnapshot().query);
         expect(state.asked).not.toContain(studioCreditsSummary().query);
         expect(state.asked).not.toContain(studioDaily().query);
         expect(screen.queryByText("Active users")).toBeNull();
@@ -113,7 +161,7 @@ describe("Studio API-only source grains", () => {
         state.sourceError = "403 Forbidden: Studio source access denied";
         render(<StudioStage options={undefined} rates={undefined} />);
         expect(screen.getByText(state.sourceError)).toBeTruthy();
-        expect(screen.queryByText("No dated Studio consumption loaded")).toBeNull();
+        expect(screen.queryByText("No optional Studio reports loaded")).toBeNull();
     });
 
     it("allows tenant daily reports without fabricating agent/model/feature or user metrics", () => {

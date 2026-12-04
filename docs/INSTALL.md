@@ -23,9 +23,13 @@ line, `--target fabric` or `--target pax` answers it. An install stays on the ro
 [Local CSV](../1.%20Local%20CSV/README.md) needs no installer. More in the
 [installer's README](../installer/README.md).
 
-For **API-only Fabric setup without Viva Insights**, use the terminal source-checkout command
+**New Fabric installs now default to app-registration API collection without Viva Insights.**
+Use the terminal source-checkout command
 `node .\installer\bin\consumption-central-installer.js install --api-only --use-az --config .\cc-api-setup.json`.
-This profile uses Graph credit APIs by default and rejects Viva/CSV inputs; other APIs are opt-in.
+This profile uses Graph credit APIs and secure credential storage; other sources are opt-in.
+Delegated Studio reports and their Power Automate scheduler are a separate optional feature,
+not a setup prerequisite. Existing records keep their choices: `install --api-only` explicitly
+resets sources to the core default; `--legacy-sources` selects the older Viva/CSV profile.
 See [API-only prerequisites, coverage and acceptance](../installer/README.md#api-only-fabric-setup-no-viva-insights).
 This source-checkout option is not a claim that the published 0.2.0 installer contains it.
 
@@ -70,9 +74,11 @@ your IT team.
 <details>
 <summary><strong>The Fabric route's questions</strong></summary>
 
-1. **Data sources.** Each source has a card: connected (through an API, a flow or a Dataflow),
-   **Upload CSV** or **Skip**. **Copilot Cowork and Work IQ credits** and **Copilot Studio
-   credits** default to **Upload CSV**; the rest are skipped until you choose otherwise. A CSV
+1. **Data sources.** New source-checkout Fabric installs enable Graph credit APIs and skip
+   all other sources. Viva/CSV cards are not part of this default profile. Studio reports require
+   a separate explicit delegated-admin opt-in; Azure and directory APIs require their own
+   permissions. The older published 0.2.0 installer and explicit `--legacy-sources` profile use
+   **Upload CSV** for Cowork and Studio credits. In that legacy profile, a CSV
    card says where to export the file, and you can pick the exports to upload now. A source
    that needs more to work asks for it next, such as the Power Platform environment for the
    Studio flow or the Viva Insights query for the Cowork Dataflow. See
@@ -88,9 +94,10 @@ your IT team.
    register it. See [If you can't register apps](../installer/README.md#if-you-cant-register-apps).
    The semantic model's connection to the Lakehouse signs in as the app, so even a CSV-only
    install with the model has one.
-5. **Where the secrets go**, when a notebook needs the app's client secret or the GitHub
-   token: in the notebooks by default, with nothing in Azure. Or a Key Vault you create or
-   pick; if you can't write to it, a vault admin can add the secret. See
+5. **Where the secrets go:** the app-only default requires an accessible Key Vault or an
+   explicitly configured Fabric bearer-connection store; it rejects inline notebook secrets.
+   The older legacy profile supports notebook storage. If you can't write to the vault,
+   a vault admin can add the secret. See
    [Where the secrets go](../installer/README.md#where-the-secrets-go).
 
 </details>
@@ -154,7 +161,8 @@ a category; **Back to settings** returns from any category question or the plan 
 setup**. From there, **Back to deployment route** reopens **Where should Consumption Central run?**
 so you can choose **No Fabric: SharePoint + PAX**. No Fabric also has **Back** between questions
 and on the plan, and **Back to deployment route** on its first question. Switching routes archives
-the old draft and starts with defaults; neither new credit API is enabled by default.
+the old draft and starts with that route's defaults: app-only Graph credits on Fabric, and the
+existing export-based defaults on PAX.
 
 Back is for setup choices, not undoing live changes. Once a record is tied to a route, repair
 keeps that route. To set up the other separately, use a different install record (`--config`).

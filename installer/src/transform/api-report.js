@@ -5,9 +5,9 @@ export const API_PAGE = 'api-source-data';
 export const API_DETAIL_PAGE = 'api-resource-billing';
 
 /**
- * Add an API-only landing page without rebinding or rewriting the template's existing visuals.
+ * API-profile pages expose only explicitly selected sources, never stale optional-source tables.
  * @param {import('./report.js').ReportParts} parts
- * @param {{studioReports?: boolean, azure?: boolean}} [options]
+ * @param {{studioReports?: boolean, studioSnapshot?: boolean, azure?: boolean}} [options]
  */
 export function withApiSourcePage(parts, options = {}) {
   const json = (/** @type {string} */ path) => {
@@ -15,7 +15,8 @@ export function withApiSourcePage(parts, options = {}) {
     if (!part) throw new Error(`The report template is missing ${path}.`);
     return JSON.parse(part.data.toString('utf8'));
   };
-  const page = json('definition/pages/exec-overview/page.json');
+  const page = json(parts.some((p) => p.path === 'definition/pages/exec-overview/page.json')
+    ? 'definition/pages/exec-overview/page.json' : `definition/pages/${API_PAGE}/page.json`);
   const schemaPart = parts.find((p) => p.path.endsWith('/visual.json'));
   if (!schemaPart) throw new Error('The report template has no visual schema to reuse.');
   const schema = JSON.parse(schemaPart.data.toString('utf8')).$schema;
@@ -49,7 +50,8 @@ export function withApiSourcePage(parts, options = {}) {
   });
   const detailRoot = `definition/pages/${API_DETAIL_PAGE}`;
   const detailCount = Number(!!options.studioReports) + (options.azure ? 2 : 0);
-  const detailDate = detailCount ? json('definition/pages/all-products/visuals/ap_period/visual.json') : undefined;
+  const detailDate = detailCount ? json(parts.some((p) => p.path === 'definition/pages/all-products/visuals/ap_period/visual.json')
+    ? 'definition/pages/all-products/visuals/ap_period/visual.json' : `${detailRoot}/visuals/api_daily_date/visual.json`) : undefined;
   if (detailDate) {
     detailDate.name = 'api_daily_date';
     detailDate.position = { x: 920, y: 20, z: 145, width: 336, height: 110, tabOrder: 145 };
@@ -81,16 +83,16 @@ export function withApiSourcePage(parts, options = {}) {
     detailY += detailHeight + 20;
   }
   return [
-    ...parts.filter((p) => p.path !== 'definition/pages/pages.json' && !p.path.startsWith(`${root}/`) && !p.path.startsWith(`${detailRoot}/`)),
-    encode('definition/pages/pages.json', { ...pages, pageOrder: [API_PAGE, ...(detailCount ? [API_DETAIL_PAGE] : []), ...pages.pageOrder.filter((/** @type {string} */ p) => p !== API_PAGE && p !== API_DETAIL_PAGE)], activePageName: API_PAGE }),
-    encode(`${root}/page.json`, { ...page, name: API_PAGE, displayName: 'API source data', width: 1280, height: 1100 }),
-    text('api_heading', 12, 'API source data | no Viva Insights required', 28),
-    text('api_contract', 74, 'These are separate, overlapping API views in credits, not currency. Never add service usage, funding, balances or Studio snapshots together. Empty tables mean no data was loaded, not zero usage.'),
+    ...parts.filter((p) => !p.path.startsWith('definition/pages/')),
+    encode('definition/pages/pages.json', { ...pages, pageOrder: [API_PAGE, ...(detailCount ? [API_DETAIL_PAGE] : [])], activePageName: API_PAGE }),
+    encode(`${root}/page.json`, { ...page, name: API_PAGE, displayName: 'API source data', width: 1280, height: options.studioSnapshot ? 1100 : 880 }),
+    text('api_heading', 12, 'API source data | app-registration core', 28),
+    text('api_contract', 74, 'Daily service usage, monthly funding and current balances are separate, overlapping Graph API views in credits, not currency. Never add them together. Empty tables mean no data was loaded, not zero usage.'),
     table('api_services', 150, 'Graph: completed daily service usage (beta)', 'Copilot Credit Service', ['Date', 'ServiceId', 'ConsumedQuantity', 'Unit']),
     table('api_funding', 360, 'Graph: monthly funding, not additional usage (beta)', 'Copilot Credit Funding', ['Month', 'FundingClass', 'ConsumedQuantity', 'Unit', 'LatestSourceDateTime']),
     table('api_balance', 570, 'Graph: current tenant balance, not a daily total (beta)', 'Copilot Credit Balance', ['AsOfUTC', 'BillingMethod', 'PurchasedQuantity', 'ConsumedQuantity', 'RemainingQuantity', 'Unit']),
-    table('api_studio_snapshot', 780, 'Power Platform: tenant entitlement snapshot, not daily or resource usage', STUDIO_SNAPSHOT_TABLE, STUDIO_SNAPSHOT_COLUMNS.map((c) => c.name)),
-    text('api_coverage', 990, 'Cowork task categories, task outcomes and spending-policy limits are not supplied by Graph credit APIs. Studio resource/feature detail requires the delegated reports API; an entitlement snapshot alone does not populate it. Azure costs require separate billing-scope access.'),
+    ...(options.studioSnapshot ? [table('api_studio_snapshot', 780, 'Optional delegated Power Platform: tenant entitlement snapshot, not daily or resource usage', STUDIO_SNAPSHOT_TABLE, STUDIO_SNAPSHOT_COLUMNS.map((c) => c.name))] : []),
+    text('api_coverage', options.studioSnapshot ? 990 : 780, 'Graph credit APIs do not supply task categories, task outcomes or spending-policy limits. Delegated Studio detail is a separate opt-in, not required for this dashboard. Azure costs require separately authorised billing-scope access.'),
     ...(detailCount ? [
       encode(`${detailRoot}/page.json`, { ...page, name: API_DETAIL_PAGE, displayName: 'API resources and billed costs', width: 1280, height: detailY + 110 }),
       text('api_detail_heading', 12, 'API resources and billed costs', 28, API_DETAIL_PAGE, 860),

@@ -446,8 +446,6 @@ describe("The band", () => {
             "Budget runway",
             "Cowork / Work IQ",
             "Chargeback",
-            "Copilot Studio",
-            "Azure",
         ]);
         expect(stages.querySelector("[aria-current=page]")?.textContent).toBe("All products");
         // The stages are the tabs, so there are no sub-views as well.

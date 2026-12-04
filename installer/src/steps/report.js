@@ -62,6 +62,7 @@ export async function deployReport(ctx, w) {
   const template = loadTemplateReport(w.file);
   const parts = ctx.config.apiOnly ? withApiSourcePage(template, {
     studioReports: ctx.config.dataSources?.studioCredits === 'reports',
+    studioSnapshot: ['api', 'reports'].includes(ctx.config.dataSources?.studioCredits),
     azure: ctx.config.dataSources?.azureAi === 'api',
   }) : template;
   const signature = reportSignature(parts);

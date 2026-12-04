@@ -17,6 +17,7 @@ import { SegmentedControl } from "@/components/segmented-control";
 import { formatPeriod } from "@/lib/format-period";
 import { readNumber, readText } from "@/lib/summary-row";
 import { formatCell } from "@/lib/tree-grid";
+import { azureEnabled } from "@/lib/runtime-config";
 import {
     coworkByGroup,
     coworkCreditsSummary,
@@ -83,6 +84,7 @@ export function CoworkStage({ sources, ...props }: CoworkStageProps) {
 }
 
 function CoworkContent({ options, rates }: CoworkStageProps) {
+    const azureSelected = azureEnabled();
     const [lens, setLens] = useState<ConsumptionLens>("consumption");
     const [period, setPeriod] = useState<string>();
     const [service, setService] = useState<string>();
@@ -112,11 +114,13 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
     const row = summary.row;
     const cost = lens === "cost";
     // Azure's daily billing has no Cowork weeks to follow, so it reads every day it has.
-    const azureBilling = useConsumptionSummary(studioAzureBilling());
-    const azure = readAzureBilling(azureBilling);
+    const azureBillingSource = studioAzureBilling();
+    const azureBilling = useConsumptionSummary(azureSelected ? azureBillingSource : { ...azureBillingSource, query: "" });
+    const azure = azureSelected ? readAzureBilling(azureBilling) : undefined;
     const azureBilled = azure && billedText(azure, azure.coworkCost, azure.coworkCredits);
     const azureText = azureBilled && `${azureBilled} of pay-as-you-go, ${azure.window}, as Azure Cost Management recorded it.`;
     const { allowanceUsed, policyHeadroom, usersOverLimit, noLimitSet } = coworkLimitState(row);
+    const hasPolicies = (readNumber(row, "[Policies]") ?? 0) > 0;
 
     return (
         <Section
@@ -162,10 +166,9 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
         >
             <p className="text-300 text-muted-foreground">
                 Microsoft Graph per-user credits are a supported source; Viva Insights is not required.
-                Graph does not report Cowork task categories, so task mix is unavailable, not zero.
             </p>
             <NotFilteredHint from={[summary.notFilteredBy, weekly.notFilteredBy, azure ? azureBilling.notFilteredBy : undefined]} />
-            {azureBilling.error !== undefined && <QueryError message={azureBilling.error} onRetry={azureBilling.refetch} />}
+            {azureSelected && azureBilling.error !== undefined && <QueryError message={azureBilling.error} onRetry={azureBilling.refetch} />}
             <KpiRowState
                 summary={summary}
                 count={5}
@@ -203,12 +206,12 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                             prefix={CREDIT_CURRENCY}
                             detail="Across consuming users"
                         />
-                        <KpiCard
+                        {hasPolicies && <KpiCard
                             label="Policy headroom"
                             value={noLimitSet ? undefined : policyHeadroom}
                             emptyValue="No limit set"
                             detail={noLimitSet ? "No Cowork credit allowance is configured" : "Credits left under the policy allowances"}
-                        />
+                        />}
                     </>
                 ) : (
                     <>
@@ -224,7 +227,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                             detail={<KpiStat label="Active each week" value={readNumber(row, "[Weekly Active Users]")} />}
                         />
                         <KpiCard label="Credits per user" value={readNumber(row, "[Avg Credits Per User]")} />
-                        <KpiCard
+                        {hasPolicies && <KpiCard
                             label="Allowance used"
                             value={noLimitSet ? undefined : allowanceUsed}
                             emptyValue="No limit set"
@@ -236,8 +239,8 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                                     <KpiStat label="Users over limit" value={usersOverLimit} format="percent" />
                                 )
                             }
-                        />
-                        <KpiCard label="Spending policies" value={readNumber(row, "[Policies]")} />
+                        />}
+                        {hasPolicies && <KpiCard label="Spending policies" value={readNumber(row, "[Policies]")} />}
                     </>
                 )}
             </KpiRowState>
@@ -264,7 +267,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                     label={cost ? "Show cost by group" : "Show credits by group"}
                     note="Each group, then its people. The slowest list on this page."
                 >
-                    <CoworkByGroup extra={extra} cost={cost} lens={lens} groupLabel={groupLabel} />
+                    <CoworkByGroup extra={extra} cost={cost} lens={lens} groupLabel={groupLabel} noLimitSet={noLimitSet || !hasPolicies} />
                 </OnDemand>
                 <NoteCard
                     title="How it is billed"
@@ -286,11 +289,13 @@ function CoworkByGroup({
     cost,
     lens,
     groupLabel,
+    noLimitSet,
 }: {
     extra: readonly string[];
     cost: boolean;
     lens: ConsumptionLens;
     groupLabel: string | undefined;
+    noLimitSet: boolean;
 }) {
     const byGroup = useConsumptionTable(coworkByGroup(), extra);
     return (
@@ -302,7 +307,7 @@ function CoworkByGroup({
                 labelColumn={COWORK_LABEL_COLUMN}
                 labelHeader={`${groupLabel ?? "Group"} / person`}
                 labelWidth={232}
-                columns={cost ? COST_COLUMNS : CONSUMPTION_COLUMNS}
+                columns={cost ? COST_COLUMNS : noLimitSet ? CONSUMPTION_COLUMNS.filter((column) => column.id !== "Policy" && column.id !== "Allowance Used") : CONSUMPTION_COLUMNS}
                 variant={lens}
                 title={cost ? "Cost by group" : "Credits by group"}
                 subtitle={

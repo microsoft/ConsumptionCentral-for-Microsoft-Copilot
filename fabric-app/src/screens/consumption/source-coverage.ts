@@ -1,6 +1,16 @@
 import type { DataTable } from "@microsoft/fabric-visuals-core";
 import { readNumber, type SummaryRow } from "@/lib/summary-row";
 
+/** Intentionally disabled delegated reports must not contribute stale Studio totals. */
+export function withEnabledProducts(table: DataTable, studioReports: boolean, azure = true): DataTable {
+    if (studioReports && azure) return table;
+    const product = table.columns.findIndex((column) => column.name === "Product");
+    return { ...table, rows: table.rows.filter((row) => {
+        const name = String(row[product]);
+        return (studioReports || !/studio/i.test(name)) && (azure || !/azure|foundry/i.test(name));
+    }) };
+}
+
 /** Source counts are unfiltered: an absent source must not look like measured zero spend. */
 export function withSourceCoverage(table: DataTable, sources: SummaryRow): DataTable {
     const index = (name: string) => table.columns.findIndex((column) => column.name === name);

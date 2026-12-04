@@ -34,6 +34,14 @@ describe("parseArgs", () => {
         expect(parseArgs(["--app-name", "CC acceptance", "--app-id", "saved-id", "--output-json=results.json"])).toMatchObject({
             appName: "CC acceptance", appId: "saved-id", outputJson: "results.json",
         });
+
+    });
+
+    it("requires explicit optional-source flags rather than assuming them from a model binding", () => {
+        expect(parseArgs(["--studio-reports", "--studio-credits", "--azure"])).toMatchObject({
+            studioReports: true, studioCredits: true, azure: true,
+        });
+        expect(parseArgs(["--cc-model", "model-id"]).studioReports).toBeUndefined();
     });
 });
 
@@ -129,7 +137,7 @@ describe("buildFabricConfig", () => {
         const existing = { modules: { m365: true }, semanticModels: { cc: { workspaceId: "old", itemId: "old" } }, app: { other: 1 } };
         expect(buildFabricConfig(existing, "vl", { vl })).toEqual({
             modules: { m365: true },
-            app: { other: 1, variant: "vl" },
+            app: { other: 1, variant: "vl", features: { studioReports: false, studioCredits: false, azure: false } },
             semanticModels: { vl },
         });
     });
@@ -141,8 +149,15 @@ describe("buildFabricConfig", () => {
     });
 
     it("starts afresh from a missing or malformed config", () => {
-        expect(buildFabricConfig(undefined, "cc", {})).toEqual({ app: { variant: "cc" }, semanticModels: {} });
-        expect(buildFabricConfig([1], "cc", {})).toEqual({ app: { variant: "cc" }, semanticModels: {} });
+        expect(buildFabricConfig(undefined, "cc", {})).toEqual({ app: { variant: "cc", features: { studioReports: false, studioCredits: false, azure: false } }, semanticModels: {} });
+        expect(buildFabricConfig([1], "cc", {})).toEqual({ app: { variant: "cc", features: { studioReports: false, studioCredits: false, azure: false } }, semanticModels: {} });
+    });
+
+    it("resets stale report opt-in on a default deployment while preserving other feature config", () => {
+        const existing = { app: { features: { studioReports: true, studioCredits: true, azure: true, other: true } } };
+        expect(buildFabricConfig(existing, "cc", {}).app.features).toEqual({ studioReports: false, studioCredits: false, azure: false, other: true });
+        expect(buildFabricConfig(existing, "cc", {}, undefined, { studioReports: true }).app.features).toEqual({ studioReports: true, studioCredits: false, azure: false, other: true });
+        expect(existing.app.features.studioReports).toBe(true);
     });
 });
 
@@ -286,6 +301,7 @@ describe("variantRayfinYml", () => {
                 status: "completed", appName: APP_NAME, workspaceId: WORKSPACE, tenantId: TENANT, modelId: MODEL,
                 appId: ITEM, url: `https://app.fabric.microsoft.com/groups/${WORKSPACE}/appbackends/${ITEM}?ctid=${TENANT}`,
             });
+
             expect(read(f.output)).not.toContain("secret");
             const store = join(f.root, "rayfin", ".variants", deploymentIdentity("cc", APP_NAME, WORKSPACE).stateKey);
             expect(json(join(store, ".deployments.json"))).toEqual(f.registry);
@@ -294,6 +310,20 @@ describe("variantRayfinYml", () => {
             expect(await deployApp(f.options, f.dependencies)).toBe(0);
             expect(json(f.options.outputJson)).toMatchObject({ status: "completed", appId: ITEM });
             expect(f.dependencies.runRayfin).toHaveBeenLastCalledWith(f.options, WORKSPACE, "cc", f.root, ITEM);
+            f.expectRestored();
+        });
+
+        it.each([false, true])("passes explicit optional-source flags=%s into the built runtime config", async (enabled) => {
+            const f = fixture();
+            Object.assign(f.options, { studioReports: enabled, studioCredits: enabled, azure: enabled });
+            const run = f.dependencies.runRayfin.getMockImplementation();
+            f.dependencies.runRayfin.mockImplementation(() => {
+                expect(json(join(f.root, "public", "fabric.config.json")).app.features).toEqual({
+                    studioReports: enabled, studioCredits: enabled, azure: enabled,
+                });
+                return run();
+            });
+            expect(await deployApp(f.options, f.dependencies)).toBe(0);
             f.expectRestored();
         });
 

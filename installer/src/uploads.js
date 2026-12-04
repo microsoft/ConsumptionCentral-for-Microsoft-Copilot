@@ -514,7 +514,7 @@ export function defaultDataSources() {
   return /** @type {DataSourceModes} */ (Object.fromEntries(DATA_SOURCES.map((s) => [s.id, s.defaultMode])));
 }
 
-/** An explicit API-only starting point; optional APIs still need their own access and opt-in. */
+/** Default for new Fabric installs: app-only Graph collection; every additional source is opt-in. */
 export function apiOnlyDataSources() {
   return /** @type {DataSourceModes} */ ({
     ...Object.fromEntries(DATA_SOURCES.map((s) => [s.id, 'skip'])),
@@ -602,23 +602,29 @@ export function routerSignaturesJson(ds) {
 /**
  * The Data sources screen's cards, each set to its current mode.
  * @param {DataSourceModes} ds
+ * @param {{apiOnly?: boolean}} [options]
  * @returns {SourceCard[]}
  */
-export function sourceCards(ds) {
-  return DATA_SOURCES.map((s) => {
-    const uploadable = UPLOADABLE_SOURCES.includes(s.id);
+export function sourceCards(ds, options = {}) {
+  return DATA_SOURCES.filter((s) => !options.apiOnly || !['coworkCredits', 'coworkTasks'].includes(s.id)).map((s) => {
+    const modes = options.apiOnly ? s.modes.filter((m) => m !== 'csv') : s.modes;
+    const uploadable = !options.apiOnly && UPLOADABLE_SOURCES.includes(s.id);
+    const delegated = options.apiOnly && ['studioCredits', 'commercialTerms'].includes(s.id);
+    const description = s.id === 'studioCredits'
+      ? 'Optional delegated administrator collection, separate from the app-registration core. Leave skipped unless explicitly enabling Studio licensing/report detail.'
+      : 'Optional setup-time pricing lookup using the signed-in administrator\'s Azure billing access; not a core app-registration collector.';
     return {
       id: s.id,
       label: s.label,
-      description: s.description,
-      modes: s.modes.map((m) => ({ value: m, label: modeLabel(s, m), ...(s.hints?.[m] ? { hint: s.hints[m] } : {}) })),
+      description: delegated ? description : s.description,
+      modes: modes.map((m) => ({ value: m, label: modeLabel(s, m), ...(s.hints?.[m] ? { hint: s.hints[m] } : {}) })),
       mode: s.modes.includes(ds[s.id]) ? ds[s.id] : s.defaultMode,
       locked: !!s.locked,
       uploadable,
       uploadModes: uploadable ? uploadModesOf(s) : [],
       ...(s.page ? { page: s.page } : {}),
-      ...(s.group ? { group: s.group } : {}),
-      ...(s.export ? { export: s.export, exportModes: exportModesOf(s) } : {}),
+      ...(s.group ? { group: delegated ? 'Optional delegated sources' : s.id === 'github' && options.apiOnly ? 'Optional separate-token sources' : s.group } : {}),
+      ...(!options.apiOnly && s.export ? { export: s.export, exportModes: exportModesOf(s) } : {}),
     };
   });
 }

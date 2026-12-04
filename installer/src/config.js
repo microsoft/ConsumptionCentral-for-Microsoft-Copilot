@@ -7,7 +7,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { foreignRecord } from './other-installs.js';
-import { normaliseDataSources } from './uploads.js';
+import { apiOnlyDataSources, normaliseDataSources } from './uploads.js';
 import { PRODUCT_NAME, RECORD_FILE, RECORD_PRODUCT, SECRET_NAME } from './product.js';
 
 export const CONFIG_VERSION = 1;
@@ -327,12 +327,27 @@ export function emptyConfig() {
 }
 
 /**
+ * New Fabric installs start with application-authenticated APIs. Existing records keep their choices.
+ * @param {'fabric' | 'pax'} [target]
+ * @returns {InstallConfig}
+ */
+export function newConfig(target = 'fabric') {
+  const config = emptyConfig();
+  config.target = target;
+  if (target === 'fabric') {
+    config.apiOnly = true;
+    config.dataSources = apiOnlyDataSources();
+  }
+  return config;
+}
+
+/**
  * @param {string} file
  * @returns {{ config: InstallConfig, existed: boolean }}
  */
 export function loadConfig(file) {
   if (!existsSync(file)) {
-    const config = emptyConfig();
+    const config = newConfig();
     remember(config, file, null, JSON.stringify(config));
     return { config, existed: false };
   }

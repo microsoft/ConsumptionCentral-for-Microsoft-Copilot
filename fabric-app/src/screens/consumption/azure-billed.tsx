@@ -19,13 +19,14 @@ const NO_STACK_LABELS = { disableStackedDataLabels: true };
 interface AzureBilledPanelProps {
     lens: ConsumptionLens;
     extra: readonly string[];
+    compareReports?: boolean;
 }
 
 /**
  * Copilot pay-as-you-go by explicit product attribution. Unknown product
  * charges remain separate, and missing/error sources remain visible.
  */
-export function AzureBilledPanel({ lens, extra }: AzureBilledPanelProps) {
+export function AzureBilledPanel({ lens, extra, compareReports = false }: AzureBilledPanelProps) {
     const summary = useConsumptionSummary(studioAzureBilling(), extra);
     const source = studioAzureDaily(lens);
     const daily = useConsumptionTable(source, extra);
@@ -77,7 +78,7 @@ export function AzureBilledPanel({ lens, extra }: AzureBilledPanelProps) {
                         },
                         {
                             term: "Versus the export",
-                            text: "The figures above price the export's credits at the app's rate. These are the charges Azure Cost Management recorded, so timing and rates can differ.",
+                            text: compareReports ? "Report-based estimates price the export's credits at the app's rate. These are the charges Azure Cost Management recorded, so timing and rates can differ." : undefined,
                         },
                     ]}
                 />

@@ -21,13 +21,19 @@ Most of this page is the Fabric route's. The other route has
 
 ## API-only Fabric setup (no Viva Insights)
 
+**New Fabric installs default to app-registration APIs.** Existing install records keep their
+chosen sources; use `--api-only` on `install` to explicitly reset an older record to the core
+profile. The separate PAX route keeps its existing behavior. `--legacy-sources` explicitly
+selects the older Viva/CSV Fabric setup; it is not part of the default dashboard.
+
 From a source checkout, use the terminal installer:
 
 ```powershell
 node .\installer\bin\consumption-central-installer.js install --api-only --use-az --config .\cc-api-setup.json
 ```
 
-`--api-only` selects the Microsoft Graph Copilot credit APIs and skips other sources by default.
+The default (also selected explicitly by `--api-only`) enables Microsoft Graph Copilot credit
+APIs and skips all other sources.
 It is a saved install profile: it never enables the Viva credits Dataflow, Viva task exports or
 CSV uploads. The Graph collector needs the application permission
 `CopilotCostManagement.Read.All` with admin consent. It loads separate daily service, per-user
@@ -36,7 +42,7 @@ Completed Graph Cowork and Work IQ weeks populate the existing Cowork consumptio
 Graph does **not** provide task categories, task outcomes, session duration or spending-policy limits.
 
 This profile requires secure credential storage in an accessible Key Vault or a pre-provisioned
-Fabric bearer-connection store; unlike the ordinary Fabric profile, it never defaults or falls
+Fabric bearer-connection store; unlike the legacy Fabric profile, it never defaults or falls
 back to putting credentials in notebook source.
 `--no-key-vault` and `--secret-in-notebook` are rejected. Reusing an existing app does not recover
 its secret: use the supported vault setup and explicitly approve any new credential or access.
@@ -57,9 +63,20 @@ secret through this API. A Graph access token must never be reused for ARM. Keep
 intact: disconnecting and reconnecting changes the local ID. This mode does not supply a
 GitHub PAT; use Key Vault if the GitHub API source is required.
 
-Opt into other API sources explicitly, for example `--data studioCredits=reports` for the
-Power Platform preview reports path or `--data azureAi=api` for Azure billing.
+Opt into other sources explicitly: `--data azureAi=api` enables app-authenticated Azure billing
+with separately granted billing/resource access, and `--data orgData=api` enables Graph directory
+enrichment with `User.Read.All`. GitHub uses a separate token, not Entra app authentication.
+Neither optional source is required for core acceptance. App registration alone does not grant
+Azure billing access or guarantee delegated Power Platform billing-policy discovery.
+The optional commercial-rate lookup uses the installer's signed-in user's billing access;
+it is separate from application-authenticated collection and defaults to skipped.
+
+`--data studioCredits=reports` is a **separate delegated-only option**, not part of the app-only
+default. No Studio flow, report download or user Power Platform sign-in is required by core setup.
 Studio reports require a delegated admin-user Power Platform connection, not a service principal.
+Power Automate is the shipped scheduler for this optional source; a direct API/CLI download
+using delegated admin authentication can also supply the paired report JSON. API-only does not
+inherently require Power Automate.
 The feature report can include products other than Copilot Studio and does not provide per-user
 task facts. Azure Cost Management needs billing-scope read access independently of Entra admin roles;
 an access-denied query is not evidence of no spend.
@@ -68,8 +85,10 @@ Product-specific totals use its `serviceName` tag; a missing tag stays **Unattri
 Studio. The service-level Azure fact and product-level PAYG fact overlap and must not be added.
 Studio credit quantities include only the verified Copilot Credit meter, not arbitrary meter units.
 
-The report opens on **API source data**. This page separates Graph service usage, funding and
-balances from Power Platform tenant entitlement snapshots. An entitlement-only snapshot is shown
+The default report contains only **API source data**, with Graph service usage, funding and
+balances. Legacy task, policy and CSV pages are excluded. Explicit Studio or Azure opt-ins add
+only their relevant visuals and detail page. Existing optional-source files/tables do not enable
+these report visuals or the app's optional Studio panels. An entitlement-only snapshot is shown
 as such; it does not fabricate daily/resource usage or funding allocations. Snapshots are cumulative
 tenant balances and must not be summed across dates or added to feature or Graph totals.
 With Studio reports enabled, the model preserves the current daily resource details across month
@@ -78,6 +97,8 @@ only the latest monthly snapshot. Legacy CSV-mode partitions are unchanged. The 
 **API resources and billed costs** page shows those resources by product and, when Azure is
 enabled, separate actual service costs and product-attributed Copilot billing. It does not label
 every Power Platform resource as a Studio agent or combine overlapping cost and credit views.
+The Azure supporting-services table is explicitly labelled **Not filtered by Date**; the daily
+Date slicer filters Studio resources and product-attributed Copilot billing, not that table.
 
 For an isolated test in an existing workspace, start a **new private install record**, choose a
 distinct Lakehouse/model/report name, and reuse only identities/credentials you are authorized to
@@ -116,6 +137,12 @@ deployment is not a successful complete install. To deploy or update that app af
 ```powershell
 node .\installer\bin\consumption-central-installer.js deploy-app --use-az --config .\cc-api-setup.json
 ```
+
+App capabilities are passed from this record's selected sources on every deployment:
+`--studio-credits` for optional Studio licensing snapshots, `--studio-reports` for delegated
+report detail, and `--azure` for selected Azure APIs. Omitted flags disable old opt-ins even
+when their tables remain. Updating only a model/report does not update an existing app's
+bundle or capability settings: run `deploy-app` with the revised record as a separate step.
 
 If creation was interrupted without a confirmed ID, reconcile the app in Copilot Apps and set the
 confirmed `fabricApp.id` before retrying. Do not clear the pending flag and blindly create a duplicate.
@@ -170,7 +197,7 @@ terminal) checks most of it, and changes nothing.
 | An active Fabric capacity, F2 or larger, or a trial, that you can assign workspaces to | The workspace, Lakehouse, notebooks and pipeline | Start a Fabric trial, or ask a capacity admin |
 | Power BI Pro or Premium Per User | Publishing and sharing the semantic model and report | Ask your licence admin |
 | A way to register an app in Entra: Application Administrator, Cloud Application Administrator, users allowed to register apps, or an app you already have | The app registration the notebooks and the model's connection sign in as | [If you can't register apps](#if-you-cant-register-apps) |
-| Global Administrator or Privileged Role Administrator | Admin consent for the app's Microsoft Graph permissions (only with org data from Entra ID or Copilot Studio credits from the API) | The installer gives you a link to send to one |
+| Global Administrator or Privileged Role Administrator | Admin consent for the app's Microsoft Graph permissions, including the default Copilot cost APIs | The installer gives you a link to send to one |
 | The Fabric tenant setting **Service principals can call Fabric public APIs** | The model's connection signs in as the app, so the model can't refresh without it | A Fabric administrator turns it on. You only need that role if the setting is off |
 
 Only for some sources or choices:
@@ -185,15 +212,15 @@ Only for some sources or choices:
 
 ### Where the secrets go
 
-Some notebooks need a secret: the app registration's client secret (Copilot Studio credits from
-the API, Azure AI, org data from Entra ID) and the GitHub token (GitHub from the API). The
+Some notebooks need a secret: the app registration's client secret (Graph Copilot credits,
+Azure AI, org data from Entra ID) and the GitHub token (GitHub from the API). The
 semantic model's connection needs the app's client secret too, but that one lives only in the
 connection. The installer asks once, **Where should the client secret go?** (or the GitHub token,
 or both):
 
 | Option | You need | Use it when |
 |---|---|---|
-| **No Key Vault: keep secrets in the notebooks** (the default) | Nothing in Azure: no subscription and no vault | You want the quickest set-up, have no Azure subscription, or can't create or write to a vault. Anyone with a role in the workspace can read the secrets. |
+| **No Key Vault: keep secrets in the notebooks** (legacy profile only) | Nothing in Azure: no subscription and no vault | Explicit legacy installs only; rejected by the new app-only default. Anyone with a role in the workspace can read the secrets. |
 | **Azure Key Vault**, written by the installer | Contributor to create a vault, or write access to an existing one | You want workspace roles not to expose the secrets. Or run `install --key-vault`. |
 | **A vault admin will add the secret for me** | Read access to the vault: Key Vault Secrets User, or secret Get and List on an access policy | You want Key Vault but can't write to the vault and can't create one. Offered when the installer finds you can't write. |
 
@@ -279,9 +306,14 @@ With **Yes** it asks about each one as it comes. To change one later, choose **R
 
 ## Data sources and exports
 
-On the **Data sources** screen each source has a card. Choose how it arrives: connected, **Upload
-CSV**, or **Skip**. A skipped source leaves its tables empty and its pages blank. Nothing fails. To
-turn one on later, choose **Repair or change**.
+New Fabric installs enable Graph credit APIs only. The API-profile **Data sources** screen
+offers optional APIs and clearly separates delegated Studio collection; it has no Viva/CSV
+cards. Skipped optional sources are not setup failures and do not enable dashboard panels
+from old tables. Skipping does not delete historical Lakehouse data.
+
+**Legacy profile (`--legacy-sources`) and export reference:** choose connected, **Upload CSV**
+or **Skip** on each card. To turn a source on later, choose **Repair or change**. The following
+defaults and template page numbers describe this separate legacy profile.
 
 | Source | Connected | Upload CSV: where to export it | Default | Fills |
 |---|---|---|---|---|
@@ -369,6 +401,11 @@ win.
 
 ### Copilot Studio usage reports preview
 
+This is an explicit delegated-only opt-in, skipped by the app-registration core.
+On **Fabric**, `--data studioCredits=reports` selects the optional report-package ingestion,
+resource report visuals and app capability. The shipped scheduler uses Power Automate;
+a delegated direct API pull can also provide the paired package. It is not a core setup gate.
+
 On **No Fabric**, use `--data studioCredits=reports` or choose it in Advanced source settings.
 The installer creates the preview and fallback licensing flows with SharePoint writers and
 prepares their landing/state folders. Sign in to **Power Platform for Admins V2** as a
@@ -381,9 +418,11 @@ The app still requires CSV input and does not read paired JSON.
 
 ### Graph Copilot credit aggregates (beta)
 
-Use `--data costManagement=api` on either route; default **skip**. Fabric deploys the
+New Fabric installs enable this source by default. On legacy Fabric or PAX, explicitly use
+`--data costManagement=api`; those separate profiles default to **skip**. Fabric deploys the
 `Ingest_Copilot_Cost_Management` notebook using the existing app registration and Key Vault
-(or the chosen inline notebook secret). The model refresh depends on the notebook succeeding.
+(or a configured Fabric bearer store; inline secrets are legacy-only). The model refresh
+depends on the notebook succeeding.
 No Fabric reuses the PAX app and Windows Credential Manager secret; the scheduled task
 passes its app-only Graph token to the shared collector through standard input, never
 through command-line arguments. **Python 3.10+ is required only when this source is enabled**.

@@ -41,12 +41,33 @@ export interface RuntimeConfig {
     semanticModels: ModelReferences;
     /** Optional installer modules chosen for this install. Undefined for older installs and Azure hosts that do not say. */
     modules?: RuntimeModules;
+    /** Optional consumption experiences; data presence never enables delegated reports. */
+    features?: RuntimeFeatures;
     /** The reporting currency chosen at install, before anything is saved in the app. Undefined for older installs. */
     reporting?: InstallCurrency;
     /** The viewer group and who to ask for access. Undefined for installs without one. */
     access?: AccessInfo;
     /** Where questions about the data go. Undefined when the install set up neither a data agent nor a model. */
     ask?: AskConfig;
+}
+
+export interface RuntimeFeatures {
+    studioReports: boolean;
+    studioCredits: boolean;
+    azure: boolean;
+}
+
+/** Delegated Studio reports are never part of the default app-only dashboard. */
+export function studioReportsEnabled(): boolean {
+    return runtimeConfig().features?.studioReports === true;
+}
+
+export function studioCreditsEnabled(): boolean {
+    return runtimeConfig().features?.studioCredits === true;
+}
+
+export function azureEnabled(): boolean {
+    return runtimeConfig().features?.azure === true;
 }
 
 /** A Fabric data agent the viewer opens in Fabric, or the Azure host's own `/api/ask` chat. */
@@ -100,6 +121,7 @@ export function buildTimeConfig(): RuntimeConfig {
             tenantId: import.meta.env.VITE_FABRIC_TENANT_ID || undefined,
         },
         semanticModels: scopeModels(fabricConfig.semanticModels as ModelReferences, variant),
+        features: { studioReports: false, studioCredits: false, azure: false },
     };
 }
 
@@ -132,6 +154,7 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
             azure: { ...azure.azure!, inTeams: await detectTeamsHost() },
             semanticModels: azure.semanticModels,
             modules: azure.modules,
+            features: azure.features,
             reporting: azure.reporting,
             access: azure.access,
             ask: azure.ask,
@@ -147,6 +170,7 @@ export async function loadRuntimeConfig(): Promise<RuntimeConfig> {
         rayfin: rayfin.runtimeConfig,
         semanticModels: fabric ? scopeModels(fabric.semanticModels, variant) : scopeModels(defaults.semanticModels, variant),
         modules: fabric?.modules,
+        features: fabric?.features ?? defaults.features,
         reporting: fabric?.reporting,
         access: fabric?.access,
         ask: fabric?.ask,
@@ -195,7 +219,7 @@ export async function loadSemanticModels(path = FABRIC_CONFIG_PATH): Promise<Mod
 
 export async function loadFabricConfig(
     path = FABRIC_CONFIG_PATH,
-): Promise<(Pick<RuntimeConfig, "semanticModels" | "modules" | "reporting" | "access" | "ask"> & { variant?: AppVariant }) | null> {
+): Promise<(Pick<RuntimeConfig, "semanticModels" | "modules" | "features" | "reporting" | "access" | "ask"> & { variant?: AppVariant }) | null> {
     let response: Response;
     try {
         response = await fetch(path, { cache: "no-store" });
@@ -222,6 +246,7 @@ export async function loadFabricConfig(
     return {
         semanticModels: parseSemanticModels(json, path),
         modules: parseModules(json),
+        features: parseFeatures(json),
         reporting: parseReporting(json),
         access: parseAccess(json),
         ask: parseAsk(json, "fabric"),
@@ -251,9 +276,21 @@ export function parseAzureConfig(json: unknown, path = APP_CONFIG_PATH): Runtime
         },
         semanticModels: scopeModels(parseSemanticModels(json, path), variant),
         modules: parseModules(json),
+        features: parseFeatures(json),
         reporting: parseReporting(json),
         access: parseAccess(json),
         ask: parseAsk(json, "azure"),
+    };
+}
+
+/** Only an explicit JSON boolean opts in; missing, stale tables and string values do not. */
+export function parseFeatures(json: unknown): RuntimeFeatures {
+    const app = isRecord(json) ? json.app : undefined;
+    const features = isRecord(app) ? app.features : undefined;
+    return {
+        studioReports: isRecord(features) && features.studioReports === true,
+        studioCredits: isRecord(features) && features.studioCredits === true,
+        azure: isRecord(features) && features.azure === true,
     };
 }
 

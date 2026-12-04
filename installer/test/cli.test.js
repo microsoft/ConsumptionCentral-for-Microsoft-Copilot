@@ -2,7 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyDataFlags, help, parseCli } from '../src/cli.js';
-import { emptyConfig } from '../src/config.js';
+import { emptyConfig, newConfig } from '../src/config.js';
+import { flowsWanted } from '../src/steps/flows.js';
+import { sourceCards } from '../src/uploads.js';
+import { NOTEBOOK_RULES } from '../src/catalog.js';
 
 const SUB = '00000000-0000-0000-0000-00000000000c';
 const ACCOUNT = '/providers/Microsoft.Billing/billingAccounts/12345678';
@@ -10,6 +13,38 @@ const SOURCES = 'coworkCredits, coworkTasks, studioCredits, github, azureAi, org
 
 /** Parses as if outside Azure Cloud Shell, whatever this machine's environment. @param {string[]} argv */
 const cli = (...argv) => parseCli(argv, {});
+
+test('new Fabric defaults are app-registration APIs with no delegated flow or legacy source prerequisite', () => {
+  const config = newConfig();
+  applyDataFlags(config, cli());
+  assert.equal(config.apiOnly, true);
+  assert.equal(config.dataSources.costManagement, 'api');
+  assert.equal(config.dataSources.studioCredits, 'skip');
+  assert.deepEqual(flowsWanted(config), []);
+  const notebooks = NOTEBOOK_RULES.filter((rule) => rule.when(config.dataSources)).map((rule) => rule.key);
+  assert.ok(notebooks.includes('costManagement'));
+  assert.ok(!notebooks.some((key) => ['studioConsumption', 'vivaConsumption', 'azureAi', 'orgGraph'].includes(key)));
+  const cards = sourceCards(config.dataSources, { apiOnly: config.apiOnly });
+  assert.ok(cards.every((card) => !['coworkCredits', 'coworkTasks'].includes(card.id) && !card.uploadable &&
+    card.modes.every((mode) => mode.value !== 'csv')));
+  assert.match(cards.find((card) => card.id === 'studioCredits')?.description ?? '', /Optional delegated/);
+  assert.equal(newConfig('pax').apiOnly, undefined, 'the separate PAX route keeps its existing defaults');
+});
+
+test('an explicit source profile resets optional selections; existing records are otherwise preserved', () => {
+  const config = newConfig();
+  config.dataSources.studioCredits = 'reports';
+  applyDataFlags(config, cli());
+  assert.equal(config.dataSources.studioCredits, 'reports', 'no silent migration of an existing opt-in');
+  applyDataFlags(config, cli('--api-only'));
+  assert.equal(config.dataSources.studioCredits, 'skip');
+  assert.deepEqual(flowsWanted(config), []);
+  assert.throws(() => applyDataFlags(config, cli('--data', 'coworkCredits=csv')), /--legacy-sources/);
+  applyDataFlags(config, cli('--legacy-sources', '--data', 'coworkCredits=csv'));
+  assert.equal(config.apiOnly, false);
+  assert.equal(config.dataSources.coworkCredits, 'csv');
+  assert.throws(() => cli('--legacy-sources', '--api-only'), /Choose one/);
+});
 
 test('API-only starts with Graph, no Viva or CSV, persists, and accepts independently authorised APIs', () => {
   const config = emptyConfig();

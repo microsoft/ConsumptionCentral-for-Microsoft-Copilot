@@ -1,0 +1,11 @@
+EVALUATE
+SELECTCOLUMNS(
+    FILTER('Reporting Product', 'Reporting Product'[Product] IN {"Cowork / Work IQ", "Copilot Studio"}),
+    "Product", 'Reporting Product'[Product],
+    "Product Sort", IF('Reporting Product'[Product] = "Cowork / Work IQ", 1, 2),
+    "Credits", [Reporting Product Credits],
+    "Cost", [Reporting Product Cost],
+    "Cost Basis", [Reporting Cost Basis],
+    "Coverage", [Reporting Coverage]
+)
+ORDER BY [Product Sort] ASC

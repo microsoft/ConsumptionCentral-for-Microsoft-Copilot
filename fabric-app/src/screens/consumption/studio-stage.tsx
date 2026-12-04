@@ -23,6 +23,7 @@ import { listTotal } from "@/lib/list-total";
 import { columnHeat, heatRenderer } from "@/lib/heat";
 import { formatPeriod, readableDates } from "@/lib/format-period";
 import { readNumber, readText, type SummaryRow } from "@/lib/summary-row";
+import { azureEnabled, studioCreditsEnabled, studioReportsEnabled } from "@/lib/runtime-config";
 import { formatCell } from "@/lib/tree-grid";
 import {
     breakdownRows,
@@ -88,18 +89,31 @@ interface StudioStageProps {
  * queries when their source grains exist.
  */
 export function StudioStage(props: StudioStageProps) {
+    const reports = studioReportsEnabled();
+    const credits = studioCreditsEnabled();
+    const azure = azureEnabled();
+    if (!reports && !credits && !azure) return null;
+    return (
+        <Section id={stageAnchor("studio-credits")} title="Copilot Studio" description="Only explicitly selected sources are shown. Azure billing, optional licensing balances and optional resource reports are separate sources.">
+            {credits && <StudioSnapshot quietWhenEmpty />}
+            {azure && <AzureBilledPanel lens="cost" extra={[]} compareReports={false} />}
+            {reports && <StudioReports {...props} />}
+        </Section>
+    );
+}
+
+/** Explicitly enabled reports are independent of core billing and capacity. */
+function StudioReports(props: StudioStageProps) {
     const sources = useConsumptionSummary(studioSources());
     return (
-            <Section id={stageAnchor("studio-credits")} title="Copilot Studio" description="Dated consumption and tenant entitlement balances are separate sources. A licensing snapshot does not report who used an agent or which features ran.">
-                <StudioSnapshot />
+            <Section id="studio-optional-reports" title="Optional Studio reports" description="This install opted in to detailed Studio reports. Resource and user details appear only where their corresponding report source is loaded.">
                 {sources.error !== undefined ? (
                     <QueryError message={sources.error} onRetry={sources.refetch} />
                 ) : !sources.loaded ? (
                     <QueryLoading />
                 ) : !sources.row || !["[Tenant Rows]", "[Agent Rows]", "[User Rows]"].some((key) => (readNumber(sources.row, key) ?? 0) > 0) ? (
                     <>
-                        <QueryEmpty title="No dated Studio consumption loaded" description="The licensing entitlement snapshot is not a daily consumption report. Agent, user, model and feature usage are unavailable without a corresponding detailed source, not zero." />
-                        <AzureBilledPanel lens="cost" extra={[]} />
+                        <QueryEmpty title="No optional Studio reports loaded" description="This optional report source has no consumption rows. Resource, user, model and feature usage are unavailable, not zero; core Azure billing is independent." />
                     </>
                 ) : (
                     <StudioContent {...props} sources={sources.row} />
@@ -329,7 +343,6 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 />
             </div>
 
-            <AzureBilledPanel lens={lens} extra={extra} />
             <p className="text-300 text-muted-foreground">
                 FeatureDetailsPerResource reports resources and billable features, not verified agent identities.
                 These resource rows are restricted to Product = Copilot Studio; Power Automate and Dataverse are not included.

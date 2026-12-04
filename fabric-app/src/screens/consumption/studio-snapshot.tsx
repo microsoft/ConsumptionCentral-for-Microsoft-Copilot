@@ -6,7 +6,7 @@ import { readNumber, readText } from "@/lib/summary-row";
 import { studioEntitlementSnapshot } from "@/queries/consumption";
 import { useConsumptionSummary } from "./data";
 
-export function StudioSnapshot() {
+export function StudioSnapshot({ quietWhenEmpty = false }: { quietWhenEmpty?: boolean }) {
     const result = useConsumptionSummary(studioEntitlementSnapshot());
     const missing = result.error ? parseMissingModelObject(result.error) : undefined;
     const notInstalled = missing?.kind === "table" && missing.name === "Studio Entitlement Snapshot";
@@ -14,6 +14,7 @@ export function StudioSnapshot() {
     if (!result.loaded && !notInstalled) return <QueryLoading />;
     const row = result.row;
     if (!row || notInstalled) {
+        if (quietWhenEmpty) return null;
         return <QueryEmpty title="No Studio entitlement snapshot loaded" description="The tenant licensing API snapshot is optional. Its absence does not mean zero consumption. Load and refresh the native Studio entitlement snapshot to see capacity here." />;
     }
     return (

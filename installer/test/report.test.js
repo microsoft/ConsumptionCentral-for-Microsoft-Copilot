@@ -78,7 +78,7 @@ test("the Fabric template's report is PBIR: its definition and static resources,
   for (const p of parts.filter((x) => x.path.endsWith('.json'))) JSON.parse(p.data.toString('utf8'));
 });
 
-test('the API-only landing page binds only real model columns and does not change existing visuals', () => {
+test('the default API report binds real Graph columns and excludes optional/stale and legacy visuals', () => {
   const file = /** @type {string} */ (realSources().modelFile);
   const original = readTemplateReport(readFileSync(file));
   const parts = withApiSourcePage(original);
@@ -96,7 +96,9 @@ test('the API-only landing page binds only real model columns and does not chang
       assert.ok(table?.columns?.some((column) => column.name === c.Property), projection.queryRef);
     }
   }
-  for (const p of original.filter((p) => p.path !== 'definition/pages/pages.json')) {
+  assert.deepEqual(metadata.pageOrder, [API_PAGE], 'no legacy task, policy or optional Studio pages');
+  assert.ok(!parts.some((p) => p.path.includes('/api_studio_snapshot/')), 'stale snapshot data must not enable an optional visual');
+  for (const p of original.filter((p) => !p.path.startsWith('definition/pages/'))) {
     assert.deepEqual(parts.find((next) => next.path === p.path), p);
   }
   assert.deepEqual(withApiSourcePage(parts), parts, 'repair is idempotent');
@@ -105,7 +107,7 @@ test('the API-only landing page binds only real model columns and does not chang
 test('API resource and Azure billing detail is enabled only for configured APIs and uses current model fields', () => {
   const file = /** @type {string} */ (realSources().modelFile);
   const original = readTemplateReport(readFileSync(file));
-  const options = { studioReports: true, azure: true };
+  const options = { studioReports: true, studioSnapshot: true, azure: true };
   const parts = withApiSourcePage(original, options);
   const template = loadTemplateModel(file);
   const model = buildModel(template, { server: 'test.datawarehouse.fabric.microsoft.com', database: 'Test', studioReports: true }).model;
@@ -127,6 +129,7 @@ test('API resource and Azure billing detail is enabled only for configured APIs 
   assert.match(solution.visual.visualContainerObjects.title[0].properties.text.expr.Literal.Value, /Not filtered by Date/,
     'the supporting-service fact has no Date relationship, so its title must disclose the slicer exclusion');
   assert.deepEqual(withApiSourcePage(parts, options), parts);
+  assert.ok(parts.some((p) => p.path.includes('/api_studio_snapshot/')), 'snapshot requires explicit source opt-in');
   const graphOnly = withApiSourcePage(parts);
   assert.ok(!graphOnly.some((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`)));
   const metadata = JSON.parse(/** @type {any} */ (graphOnly.find((p) => p.path === 'definition/pages/pages.json')).data.toString());

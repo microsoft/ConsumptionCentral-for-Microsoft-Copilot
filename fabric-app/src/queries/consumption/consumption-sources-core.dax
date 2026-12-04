@@ -1,0 +1,6 @@
+EVALUATE
+ROW(
+    "Cowork Rows", COUNTROWS(CreditsWeekly),
+    "Studio Rows", BLANK(),
+    "Azure Rows", COUNTROWS('AzureSolutionSpend') + COUNTROWS('AzureAiSpend')
+)

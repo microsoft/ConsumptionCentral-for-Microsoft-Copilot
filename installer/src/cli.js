@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { AZ_LOGIN } from './auth.js';
 import { orgUrl } from './clients/dataverse.js';
-import { archiveConfig, DEFAULT_CONFIG_FILE, loadConfig } from './config.js';
+import { archiveConfig, DEFAULT_CONFIG_FILE, loadConfig, newConfig } from './config.js';
 import { HttpError } from './http.js';
 import { connect, createCtx, preview, runCommand } from './install.js';
 import { adoptUploadedRecord, cloudShellKeepsFiles, cloudShellRecordMessage, commandLine, inCloudShell } from './launch.js';
@@ -19,7 +19,7 @@ import { githubHost } from './clients/github.js';
 import { paxHostProblem, ROUTE_NAMES, settledRoute, TARGETS } from './target.js';
 import { isVivaId } from './transform/dataflow.js';
 import { c, createUi } from './ui.js';
-import { apiOnlyDataSources, DATA_SOURCE_IDS, parseDataFlags } from './uploads.js';
+import { apiOnlyDataSources, defaultDataSources, DATA_SOURCE_IDS, parseDataFlags } from './uploads.js';
 
 /** @typedef {import('./target.js').Target} Target */
 
@@ -121,13 +121,18 @@ Options:
   -v, --version        Show the version
 
 ${ROUTE_NAMES.fabric} route options. Without --target or an install record, they choose this route:
-  --api-only           With install/preview: Graph credit APIs, no Viva Insights or CSV sources.
+  --api-only           Default for NEW Fabric installs: app-registration Graph credit APIs,
+                       no Viva Insights or CSV sources. With install/preview, explicitly reset
+                       a saved source selection to this profile before applying --data.
                        Other sources default to skip; opt into supported APIs with --data.
                        This profile is saved in the install record and cannot enable Viva.
+  --legacy-sources     With install/preview: explicitly choose the separate Viva/CSV source
+                       profile. Existing install records keep their saved choices by default.
   --data <id=mode>     With install: how a source arrives, api, csv or skip. Repeat it or use
                        commas, e.g. --data studioCredits=flow,github=api. flow is the Power
                        Automate flow, the api mode of studioCredits. Use studioCredits=reports
-                       to opt in to the preview reports API alongside the existing flow.
+                       to explicitly opt in to delegated-only Studio reports. These optional
+                       sources are not required for the app-registration core dashboard.
                        Sources: ${DATA_SOURCE_IDS.join(', ')}
   --csv <file>         With install: an export to upload during the install. Repeat for more.
   --studio-flow        With install: same as --data studioCredits=api, the daily flow that reads
@@ -198,6 +203,7 @@ export function parseCli(argv, env = process.env) {
       verbose: { type: 'boolean' },
       data: { type: 'string', multiple: true },
       'api-only': { type: 'boolean' },
+      'legacy-sources': { type: 'boolean' },
       csv: { type: 'string', multiple: true },
       'studio-flow': { type: 'boolean' },
       'flow-environment': { type: 'string' },
@@ -246,6 +252,8 @@ export function parseCli(argv, env = process.env) {
   if (identity !== undefined && identity !== 'user' && identity !== 'app') throw new Error('--flow-identity must be "user" or "app".');
   if (identity === 'app' && noVaultFlag) throw new Error(`--flow-identity app reads the secret from Key Vault, so it can't go with ${noVaultFlag}.`);
   if (values['api-only'] && !['install', 'preview'].includes(command)) throw new Error('--api-only goes with install or preview.');
+  if (values['legacy-sources'] && !['install', 'preview'].includes(command)) throw new Error('--legacy-sources goes with install or preview.');
+  if (values['api-only'] && values['legacy-sources']) throw new Error('Choose one of --api-only and --legacy-sources.');
   if (values['api-only'] && (values.csv?.length || values['viva-partition'] || values['viva-query'])) {
     throw new Error('--api-only cannot use CSV exports or Viva Insights.');
   }
@@ -293,6 +301,7 @@ export function parseCli(argv, env = process.env) {
   if (values.folder !== undefined && command !== 'upload') throw new Error('--folder goes with upload.');
   const fabricFlags = [
     ...(values['api-only'] ? ['--api-only'] : []),
+    ...(values['legacy-sources'] ? ['--legacy-sources'] : []),
     ...(values.data?.length ? ['--data'] : []),
     ...(values.csv?.length ? ['--csv'] : []),
     ...installOnly.filter((k) => !BOTH_ROUTES.has(k)).map((k) => `--${k}`),
@@ -311,7 +320,7 @@ export function parseCli(argv, env = process.env) {
   if (values.ui && (target !== undefined || paxFlags.length)) throw new Error('With --ui, choose where it runs on the page.');
   if (values.ui && (positionals.length || values['dry-run'])) throw new Error('--ui opens a home page where you choose what to do. Leave out the command.');
   if (values.ui && values.yes) throw new Error('Choose one of --ui and --yes.');
-  if (values.ui && (values['api-only'] || values.data?.length || values.csv?.length || installOnly.length)) throw new Error('With --ui, choose data sources and exports on the Data sources page.');
+  if (values.ui && (values['api-only'] || values['legacy-sources'] || values.data?.length || values.csv?.length || installOnly.length)) throw new Error('With --ui, choose data sources and exports on the Data sources page.');
   if (values['allow-model-reset'] && !['install', 'update', 'access'].includes(command)) throw new Error('--allow-model-reset goes with install, update or access.');
   if (values.ui && values['allow-model-reset']) throw new Error('With --ui, the page asks before a model\'s data is cleared. Leave out --allow-model-reset.');
   return {
@@ -335,6 +344,7 @@ export function parseCli(argv, env = process.env) {
     verbose: !!values.verbose,
     dataSources,
     apiOnly: !!values['api-only'],
+    legacySources: !!values['legacy-sources'],
     csvFiles: values.csv ?? [],
     studioFlow: values['studio-flow'],
     flowEnvironment,
@@ -366,14 +376,22 @@ export function version() {
  * install record's answers. The Data sources screen then opens with them, and --yes takes them as
  * they are.
  * @param {import('./config.js').InstallConfig} config
- * @param {{ dataSources: Partial<import('./uploads.js').DataSourceModes>, apiOnly?: boolean, studioFlow?: boolean, flowEnvironment?: string, flowIdentity?: import('./config.js').FlowIdentity, vivaPartition?: string, vivaQuery?: string, githubEnterprise?: string, githubHost?: string, billingScope?: string }} args
+ * @param {{ dataSources: Partial<import('./uploads.js').DataSourceModes>, apiOnly?: boolean, legacySources?: boolean, studioFlow?: boolean, flowEnvironment?: string, flowIdentity?: import('./config.js').FlowIdentity, vivaPartition?: string, vivaQuery?: string, githubEnterprise?: string, githubHost?: string, billingScope?: string }} args
  */
 export function applyDataFlags(config, args) {
   if (args.apiOnly) config.apiOnly = true;
+  if (args.legacySources) {
+    config.apiOnly = false;
+    config.dataSources = defaultDataSources();
+  }
   // --studio-flow is the same as studioCredits=api; with csv or alone, it means api.
   const studio = args.studioFlow && !['skip', 'reports'].includes(args.dataSources.studioCredits ?? '') ? { studioCredits: /** @type {const} */ ('api') } : {};
   const sources = { ...args.dataSources, ...studio };
   if (Object.keys(sources).length) config.dataSources = { ...config.dataSources, ...sources };
+  if (config.apiOnly && (config.dataSources.coworkCredits !== 'skip' || config.dataSources.coworkTasks !== 'skip' ||
+      Object.values(config.dataSources).includes('csv'))) {
+    throw new Error('The default app-registration API profile cannot use Viva Insights or CSV exports. Select --legacy-sources explicitly for that separate profile.');
+  }
   if (args.flowEnvironment && args.flowEnvironment !== config.uploads.flowEnvironment?.url) config.uploads.flowEnvironment = { url: args.flowEnvironment };
   if (args.flowIdentity) config.uploads.flowIdentity = args.flowIdentity;
   if (args.vivaPartition) config.consumption.vivaPartition = args.vivaPartition;
@@ -458,6 +476,7 @@ export async function main(argv) {
       throw new Error(`This install record is for the ${ROUTE_NAMES[settled]} route. Use a separate --config file to set up the other route.`);
     }
     let target = routeFromFlags(args, settled);
+    if (!existed && target === 'pax') config = newConfig('pax');
     if (target) config.target = target;
     const sources = loadSources(args.sourceDir);
     applyDataFlags(config, args);
@@ -486,6 +505,7 @@ export async function main(argv) {
       config = loadConfig(args.configFile).config;
       // The old record's route went with it.
       target = routeFromFlags(args, undefined);
+      if (target === 'pax') config = newConfig('pax');
       if (target) config.target = target;
       applyDataFlags(config, args);
     }

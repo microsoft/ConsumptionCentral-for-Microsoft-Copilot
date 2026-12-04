@@ -60,15 +60,18 @@ export async function planDataSources(ctx) {
   const { ui, config } = ctx;
   ui.heading('Data sources');
   const picked = await ui.sources(
-    'Choose how each source arrives. The API is read on every run; for an export, the card says where to download it. Skipped sources leave their page empty until you turn them on.',
-    sourceCards(config.dataSources),
+    config.apiOnly
+      ? 'App-registration API collection is the core. Additional sources are optional; delegated Studio collection and separate-token GitHub access require an explicit choice.'
+      : 'Choose how each source arrives. The API is read on every run; for an export, the card says where to download it. Skipped sources leave their page empty until you turn them on.',
+    sourceCards(config.dataSources, { apiOnly: config.apiOnly }),
   );
-  if (config.apiOnly && (picked.modes.coworkCredits !== 'skip' || picked.modes.coworkTasks !== 'skip'
-      || Object.values(picked.modes).includes('csv'))) {
+  const modes = { ...config.dataSources, ...picked.modes };
+  if (config.apiOnly && (modes.coworkCredits !== 'skip' || modes.coworkTasks !== 'skip'
+      || Object.values(modes).includes('csv'))) {
     throw new Error('This API-only install cannot use Viva Insights or CSV exports. Keep those sources skipped.');
   }
-  config.dataSources = picked.modes;
-  const fromCli = checkCsvFiles(ctx.csvFiles ?? [], picked.modes);
+  config.dataSources = modes;
+  const fromCli = checkCsvFiles(ctx.csvFiles ?? [], modes);
   const set = checkUploadSet([...fromCli, ...picked.files]);
   if (!set.ok) throw new Error(set.error);
   ctx.pendingUploads = set.files;

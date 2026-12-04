@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { permissionsFor } from '../src/catalog.js';
 import { help, parseCli, routeFromFlags } from '../src/cli.js';
-import { emptyConfig } from '../src/config.js';
+import { emptyConfig, newConfig } from '../src/config.js';
 import { HttpError } from '../src/http.js';
 import { preview, runCommand } from '../src/install.js';
 import { PRODUCT } from '../src/product.js';
@@ -71,6 +71,14 @@ test('target: two routes, named as the installers agreed', () => {
   assert.equal(emptyConfig().target, 'fabric', 'a new record is on the Fabric route until asked');
   assert.equal(isPax(emptyConfig()), false);
   assert.equal(isPax(paxRecord()), true);
+});
+
+test('target: choosing PAX interactively does not inherit the new Fabric API profile', async () => {
+  const { ctx } = routeCtx(newConfig(), { answers: ['pax'] });
+  assert.equal(await askTarget(ctx), 'pax');
+  assert.equal(ctx.config.apiOnly, undefined);
+  assert.equal(ctx.config.dataSources.costManagement, 'skip');
+  assert.equal(ctx.config.dataSources.coworkCredits, 'csv');
 });
 
 test('CC: target: the setup page names the two routes as target.js does', () => {

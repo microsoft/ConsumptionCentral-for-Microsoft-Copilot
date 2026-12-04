@@ -51,6 +51,9 @@ export async function ensureFabricApp(ctx, opts = {}) {
       script, '--variant', 'cc', '--workspace-id', workspaceId, '--cc-model', modelId,
       '--tenant', tenantId, '--app-name', name, '--output-json', output, '--yes',
       ...(app.id ? ['--app-id', app.id] : []),
+      ...(['api', 'reports'].includes(config.dataSources.studioCredits) ? ['--studio-credits'] : []),
+      ...(config.dataSources.studioCredits === 'reports' ? ['--studio-reports'] : []),
+      ...(config.dataSources.azureAi === 'api' ? ['--azure'] : []),
     ];
     app.name = name;
     app.deploymentPending = true;

@@ -2,7 +2,7 @@
 /** Category editing keeps unapproved choices separate from deployed IDs and checkpoints. */
 import { existsSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { archiveConfig, emptyConfig, loadConfig, removeFile, saveConfig } from './config.js';
+import { archiveConfig, newConfig, loadConfig, removeFile, saveConfig } from './config.js';
 import { armErrors } from './clients/azure.js';
 import { appNeeded, appWanted, permissionsFor, secretWanted } from './catalog.js';
 import { describePrices } from './prices.js';
@@ -193,7 +193,7 @@ export async function reviewSetup(ctx) {
     checkRevision();
     if (!settled && target !== previous) {
       if (existsSync(draftFile(ctx.file))) archiveConfig(draftFile(ctx.file));
-      replaceConfig(ctx.config, { ...emptyConfig(), target, tenantId: ctx.user.tenantId });
+      replaceConfig(ctx.config, { ...newConfig(target), tenantId: ctx.user.tenantId });
       Object.assign(ctx, initialAnswers);
       ctx.setupSection = undefined;
       ctx.setupRetry = false;

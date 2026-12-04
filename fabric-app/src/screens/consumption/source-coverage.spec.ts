@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { consumptionByProduct } from "@/queries/consumption";
 import rows from "@/queries/consumption/__fixtures__/consumption-by-product.rows.json";
 import { toDataTable } from "@/lib/to-data-table";
-import { withSourceCoverage } from "./source-coverage";
+import { withEnabledProducts, withSourceCoverage } from "./source-coverage";
 
 const columns = Object.keys(rows[0]);
 const table = toDataTable(
@@ -11,6 +11,21 @@ const table = toDataTable(
 );
 
 describe("API-only product coverage", () => {
+    it("excludes stale Studio report totals from default overview data without affecting core sources", () => {
+        const product = table.columns.findIndex((column) => column.name === "Product");
+        const core = withEnabledProducts(table, false);
+        expect(core.rows).toEqual(table.rows.filter((row) => !String(row[product]).includes("Studio")));
+        expect(core.rows).toHaveLength(table.rows.length - 1);
+        expect(withEnabledProducts(table, true)).toBe(table);
+        expect(table.rows).toHaveLength(rows.length);
+    });
+
+    it("also excludes stale Azure rows unless Azure was explicitly selected", () => {
+        const product = table.columns.findIndex((column) => column.name === "Product");
+        const core = withEnabledProducts(table, false, false);
+        expect(core.rows.every((row) => !/studio|azure|foundry/i.test(String(row[product])))).toBe(true);
+        expect(core.rows.some((row) => /cowork/i.test(String(row[product])))).toBe(true);
+    });
     it("keeps loaded Graph Cowork figures but blanks missing Studio and Azure figures", () => {
         const result = withSourceCoverage(table, { "[Cowork Rows]": rows.length, "[Studio Rows]": null, "[Azure Rows]": 0 });
         expect(result.rows[0]).toEqual(table.rows[0]);

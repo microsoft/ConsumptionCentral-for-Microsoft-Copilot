@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ensureFabricApp } from '../src/steps/fabric-app.js';
 import { fakeCtx } from './fakes.js';
+import { apiOnlyDataSources } from '../src/uploads.js';
 
 function setup() {
   const made = fakeCtx();
@@ -50,6 +51,26 @@ test('Fabric app updates use the record app ID rather than a global app', async 
     complete(args, { appId: 'existing-isolated-app' });
   } });
   assert.equal(config.fabricApp.id, 'existing-isolated-app');
+});
+
+test('Fabric app capabilities follow explicit sources, never existing notebooks or deployment identity', async () => {
+  for (const [studio, azure, wanted] of [
+    ['skip', 'skip', []],
+    ['api', 'skip', ['--studio-credits']],
+    ['reports', 'api', ['--studio-credits', '--studio-reports', '--azure']],
+  ]) {
+    const { ctx, config } = setup();
+    config.dataSources = apiOnlyDataSources();
+    Object.assign(config.dataSources, { studioCredits: studio, azureAi: azure });
+    config.fabric.notebooks.studioConsumption = 'old-optional-notebook';
+    config.fabricApp = { id: 'existing-isolated-app', name: 'Isolated API app' };
+    await ensureFabricApp(ctx, { run: async (args) => {
+      for (const flag of ['--studio-credits', '--studio-reports', '--azure']) {
+        assert.equal(args.includes(flag), wanted.includes(flag), `${studio}/${azure}: ${flag}`);
+      }
+      complete(args, { appId: 'existing-isolated-app' });
+    } });
+  }
 });
 
 test('a different model result is not accepted as a deployed app', async () => {

@@ -13,6 +13,7 @@ import { ALL_UNKNOWN } from "@/lib/optional-sources";
 import {
     availableDestinations,
     availableProducts,
+    consumptionStageEnabled,
     destinations,
     isBandDestination,
     productDestinations,
@@ -24,6 +25,17 @@ import {
 const byId = (id: string) => destinations.find((destination) => destination.id === id) as Destination;
 
 describe("destinations", () => {
+    it("hides unselected optional tabs regardless of stale Studio/Azure data", () => {
+        expect(consumptionStageEnabled("studio-credits")).toBe(false);
+        expect(consumptionStageEnabled("azure-spend")).toBe(false);
+        expect(consumptionStageEnabled("cowork-credits")).toBe(true);
+        const features = { studioReports: false, studioCredits: true, azure: false };
+        expect(consumptionStageEnabled("studio-credits", features)).toBe(true);
+        expect(consumptionStageEnabled("azure-spend", features)).toBe(false);
+        const enabled = { studioReports: true, studioCredits: false, azure: true };
+        expect(consumptionStageEnabled("studio-credits", enabled)).toBe(true);
+        expect(consumptionStageEnabled("azure-spend", enabled)).toBe(true);
+    });
     it("each belong to one of the two products", () => {
         const ids = products.map((product) => product.id);
         expect(ids).toEqual(["valuelens", "consumption"]);

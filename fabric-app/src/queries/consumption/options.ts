@@ -11,6 +11,7 @@ import { dateBetween, treatAs } from "@/lib/dax-filters";
 import type { ColumnMetadataMap } from "@/lib/to-data-table";
 import { consumptionConnection as connection, FORMAT_WHOLE } from "../shared";
 import query from "./consumption-options.dax?raw";
+import coreQuery from "./consumption-options-core.dax?raw";
 
 const columnMetadata: ColumnMetadataMap = {
     "[Kind]": { name: "Kind", displayName: "Kind" },
@@ -19,8 +20,13 @@ const columnMetadata: ColumnMetadataMap = {
 };
 
 /** Every slicer choice the report offers, read from the model so renamed periods stay in step. */
-export function consumptionOptions() {
-    return { connection, filters: CONSUMPTION_METADATA, query, columnMetadata };
+export function consumptionOptions(studioReports = true, azure = true) {
+    const base = studioReports ? query : coreQuery;
+    const selected = azure ? base : base.replace(
+        /,\s*SELECTCOLUMNS\('Azure Cost Basis'[^\n]+/,
+        "",
+    );
+    return { connection, filters: CONSUMPTION_METADATA, query: selected, columnMetadata };
 }
 
 export interface ConsumptionOptions {

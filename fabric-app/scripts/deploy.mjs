@@ -117,6 +117,9 @@ export function parseArgs(argv) {
             case "--token": options.token = take(); break;
             case "--app-name": options.appName = take(); break;
             case "--app-id": options.appId = take(); break;
+            case "--studio-reports": options.studioReports = true; break;
+            case "--studio-credits": options.studioCredits = true; break;
+            case "--azure": options.azure = true; break;
             case "--output-json": options.outputJson = take(); break;
             case "--dry-run": case "-n": options.dryRun = true; break;
             case "--yes": case "-y": options.yes = true; break;
@@ -191,12 +194,20 @@ async function askWhichModel(label, candidates) {
  * a data agent for Ask if one was named. Other keys of an existing config,
  * such as `modules`, `reporting` or `access`, are kept.
  */
-export function buildFabricConfig(existing, variant, models, dataAgent) {
+export function buildFabricConfig(existing, variant, models, dataAgent, features = {}) {
     const base = existing && typeof existing === "object" && !Array.isArray(existing) ? { ...existing } : {};
     delete base.ask;
     return {
         ...base,
-        app: { ...(base.app ?? {}), variant },
+        app: {
+            ...(base.app ?? {}), variant,
+            features: {
+                ...(base.app?.features ?? {}),
+                studioReports: features.studioReports === true,
+                studioCredits: features.studioCredits === true,
+                azure: features.azure === true,
+            },
+        },
         semanticModels: models,
         ...(dataAgent ? { ask: { workspaceId: dataAgent.workspaceId, itemId: dataAgent.itemId } } : {}),
     };
@@ -243,6 +254,9 @@ const HELP = `Deploys the app into a Fabric workspace.
   --app-name <name>          A distinct isolated app name, with separate deployment state.
                              Never adopts an existing item by name.
   --app-id <guid>            Explicit saved app ID to update; its workspace/name/type must match.
+  --studio-reports           Opt in to delegated Studio report views (default off, even with old report data).
+  --studio-credits           Opt in to optional Studio entitlement snapshot views (default off).
+  --azure                    Enable selected Azure billing/inventory sources (default off).
   --output-json <path>       Write a credential-free result only after confirmed deployment.
                              The path must not exist. Dry runs never write a result.
   --dry-run, -n              Find the models and preview \`rayfin up\` without deploying.
@@ -573,7 +587,7 @@ export async function deployApp(options, dependencies = {}) {
                 throw new Error(`Preflight app verification failed before Rayfin was invoked; no app deployment was attempted. ${verificationReason(error)}`, { cause: error });
             }
         }
-        const config = buildFabricConfig(readJson(existingPath), variant, found, dataAgent);
+        const config = buildFabricConfig(readJson(existingPath), variant, found, dataAgent, options);
         console.log(`\npublic/fabric.config.json:\n${JSON.stringify(config, null, 4)}`);
         restoreConfig = writeConfig(config, root);
         restoreState = swapInState(variant, options.dryRun, identity, root);

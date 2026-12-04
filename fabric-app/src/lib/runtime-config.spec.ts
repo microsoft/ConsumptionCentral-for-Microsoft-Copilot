@@ -28,10 +28,14 @@ import {
     parseAccess,
     parseAsk,
     parseModules,
+    parseFeatures,
     parseReporting,
     parseSemanticModels,
     resetRuntimeConfig,
     runtimeConfig,
+    studioReportsEnabled,
+    studioCreditsEnabled,
+    azureEnabled,
 } from "@/lib/runtime-config";
 import { initialiseTeams } from "@/lib/teams-host";
 
@@ -131,8 +135,46 @@ afterEach(() => {
 });
 
 describe("runtimeConfig", () => {
+    it("does not enable reports before configuration loads", () => {
+        expect(studioReportsEnabled()).toBe(false);
+        expect(studioCreditsEnabled()).toBe(false);
+        expect(azureEnabled()).toBe(false);
+    });
+
+    it.each([false, true])("loads explicit Studio report opt-in=%s on Fabric", async (enabled) => {
+        stubFiles({
+            "/rayfin.config.json": { body: JSON.stringify(deployedRayfin) },
+            [FABRIC_CONFIG_PATH]: { body: JSON.stringify({ ...deployedModels, app: { features: { studioReports: enabled, studioCredits: enabled, azure: enabled } } }) },
+        });
+        await loadRuntimeConfig();
+        expect(studioReportsEnabled()).toBe(enabled);
+        expect(studioCreditsEnabled()).toBe(enabled);
+        expect(azureEnabled()).toBe(enabled);
+        expect(runtimeConfig().semanticModels).toEqual(deployedModels.semanticModels);
+    });
+
+    it("loads the same explicit opt-in on Azure without changing its existing auth contract", async () => {
+        stubFiles({
+            [APP_CONFIG_PATH]: { body: JSON.stringify({ ...azureTab, app: { features: { studioReports: true } } }) },
+        });
+        await loadRuntimeConfig();
+        expect(studioReportsEnabled()).toBe(true);
+        expect(runtimeConfig().azure).toMatchObject({ tenantId: azureTab.tenantId, clientId: azureTab.clientId, apiScope: azureTab.apiScope });
+    });
+
     it("uses the build's models until the deployed config has loaded", () => {
         expect(runtimeConfig().semanticModels).toEqual({ vl: { workspaceId: "build-ws", itemId: "build-vl" } });
+    });
+
+    describe("optional Studio report feature config", () => {
+        it("requires a literal app.features boolean and never infers opt-in from source metadata", () => {
+            for (const json of [undefined, {}, { app: {} }, { app: { features: null } }, { app: { features: { studioReports: "true" } } }, { app: { features: { studioReports: false } } }, { "[Agent Rows]": 77 }]) {
+                expect(parseFeatures(json)).toEqual({ studioReports: false, studioCredits: false, azure: false });
+            }
+            expect(parseFeatures({ app: { features: { studioReports: true } } })).toEqual({ studioReports: true, studioCredits: false, azure: false });
+            expect(parseFeatures({ app: { features: { studioCredits: true, azure: true } } })).toEqual({ studioReports: false, studioCredits: true, azure: true });
+            expect(parseFeatures({ app: { features: { studioCredits: "true", azure: 1 } } })).toEqual({ studioReports: false, studioCredits: false, azure: false });
+        });
     });
 
     it("takes the Rayfin settings and models an install deployed next to the app", async () => {

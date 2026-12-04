@@ -88,6 +88,9 @@ The script:
 | `--vl-model <id>`, `--cc-model <id>` | A model to use instead of finding one by name. |
 | `--model-workspace-id <id>` | Where those models live, when not the target workspace. |
 | `--data-agent <id>` | A Fabric data agent in the target workspace for the **Ask** page. |
+| `--studio-credits` | Explicitly enable optional delegated Studio licensing/snapshot views. Off by default. |
+| `--studio-reports` | Explicitly enable optional delegated Studio resource-report detail. Off by default; not service-principal supported. |
+| `--azure` | Explicitly enable Azure billing/views collected with separately authorized app credentials. Off by default. |
 | `--tenant <id>` | Your Entra tenant, when your account spans several. |
 | `--token <token>` | A Fabric API token for finding models and checking existing apps. Otherwise it uses `FABRIC_TOKEN`, your `rayfin` sign-in, then the Azure CLI. |
 | `--app-name <name>` | A distinct isolated Fabric display name, with separate deployment records. Cannot be an original app's name or ID. |
@@ -98,6 +101,15 @@ The script:
 
 The app can't look the models up itself: in Fabric it can only run DAX against the models it was
 deployed with. So the script finds them at deploy time; deploy again after replacing a model.
+
+Consumption Central defaults to the Graph-backed app-registration core. Optional capabilities
+are recorded as `app.features.studioCredits`, `app.features.studioReports` and
+`app.features.azure` in runtime configuration; absent means false. Existing model rows do not
+enable them. Each deployment explicitly resets omitted flags to false, including when a saved
+configuration enabled them previously. Disabled sources produce no optional queries, navigation,
+totals or setup warnings. Updating a report/model alone does not replace an older app bundle:
+redeploy the app with the intended flags. Studio reports require delegated administrator
+authentication; Power Automate is one optional collection scheduler, not a core prerequisite.
 
 ### Installer entry point
 
@@ -248,9 +260,29 @@ lists the kinds of questions it answers.
 
 ### API-only Consumption Central
 
+New installations default to Graph per-user credits collected with application permissions.
+No Viva Insights or delegated Studio report setup is required. Optional Consumption sources
+are enabled only by literal booleans in the deployed `fabric.config.json` (or Azure `app.config.json`):
+
+```json
+{"app":{"features":{"studioCredits":false,"studioReports":false,"azure":false}}}
+```
+
+Missing flags default false. Old populated snapshot, monthly/report, or Azure tables never opt
+an installation in. Disabled sources are not queried or shown as setup failures. Their tabs,
+overview products and runway cards are omitted. `studioCredits` enables only the optional
+licensing snapshot; `studioReports` independently enables delegated report detail, not licensing;
+`azure` enables the selected Azure source views and product-attributed Copilot billing.
+
+Installer calls to `scripts\deploy.mjs` map saved source choices to `--studio-credits`
+(`studioCredits=api` or `reports`), `--studio-reports` (`studioCredits=reports` only),
+and `--azure` (Azure explicitly selected). A default invocation omits all three flags and resets
+stale optional flags to false. These flags neither collect data nor change source authentication.
+An existing opted-in model and its chosen SQL OAuth connection remain supported unchanged.
+
 - **Cowork / Work IQ:** Microsoft Graph per-user credits are supported without Viva Insights.
   Graph does not report Cowork task categories, so task mix is unavailable, not zero.
-- **Copilot Studio:** dated tenant consumption, per-agent details, and per-user details are
+- **Optional Copilot Studio reports:** dated tenant consumption, per-resource details, and per-user details are
   independent source grains. The app does not infer users, agents, model or feature consumption
   from tenant licensing balances.
 - **Studio resource features:** `FeatureDetailsPerResource` identifies resources, not necessarily

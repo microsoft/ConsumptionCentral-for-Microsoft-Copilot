@@ -29,6 +29,7 @@ import {
 import { columnHeat, heatRenderer } from "@/lib/heat";
 import { readText, type SummaryRow } from "@/lib/summary-row";
 import { formatCell } from "@/lib/tree-grid";
+import { azureEnabled, studioReportsEnabled } from "@/lib/runtime-config";
 import {
     consumptionByProduct,
     consumptionDates,
@@ -43,7 +44,7 @@ import {
 import { CREDIT_CURRENCY, moneyCell, SMALL, useConsumptionSummary, useConsumptionTable, type TableResult } from "./data";
 import { PRODUCT_COST_CREDITS_ONLY, PRODUCT_COST_SAME_CURRENCY } from "./headlines";
 import { ChartPanel, NoteCard, Panel } from "@/components/report-panels";
-import { withSourceCoverage } from "./source-coverage";
+import { withEnabledProducts, withSourceCoverage } from "./source-coverage";
 
 type OverviewPreset = Exclude<DatePreset, "custom">;
 
@@ -111,6 +112,8 @@ function productTableHeight(result: TableResult): number {
  * of the window its source actually covers.
  */
 export function OverviewStage() {
+    const reports = studioReportsEnabled();
+    const azureSelected = azureEnabled();
     const { theme } = useThemeContext();
     const [preset, setPreset] = useState<OverviewPreset>("all");
     const { filters, applicable } = useFilterContext();
@@ -120,24 +123,24 @@ export function OverviewStage() {
             ? filters.dateRange
             : undefined;
 
-    const dates = useConsumptionSummary(consumptionDates());
+    const dates = useConsumptionSummary(consumptionDates(reports, azureSelected));
     const first = isoDate(dates.row?.["[First Date]"]);
     const last = isoDate(dates.row?.["[Last Date]"]);
     const presets = useMemo(() => (first && last ? availablePresets(first, last) : []), [first, last]);
     const range = !barRange && preset !== "all" && first && last ? presetRange(preset, first, last) : undefined;
     const extra = useMemo(() => {
         if (barRange) return [];
-        const span = preset !== "all" && first && last ? presetRange(preset, first, last) : undefined;
+        const span = first && last ? (preset !== "all" ? presetRange(preset, first, last) : !reports && !azureSelected ? { from: first, to: last } : undefined) : undefined;
         return span ? [reportingDateFilter(span.from, span.to)] : [];
-    }, [barRange, preset, first, last]);
+    }, [barRange, preset, first, last, reports, azureSelected]);
 
-    const notes = useConsumptionSummary(consumptionNotes(), extra);
-    const byProductSource = consumptionByProduct();
-    const sourceCounts = useConsumptionSummary(consumptionSources());
+    const notes = useConsumptionSummary(consumptionNotes(azureSelected, reports), extra);
+    const byProductSource = consumptionByProduct(reports, azureSelected);
+    const sourceCounts = useConsumptionSummary(consumptionSources(reports, azureSelected));
     const rawProduct = useConsumptionTable(byProductSource, extra);
     const coveredTable = useMemo(
-        () => rawProduct.table && sourceCounts.row ? withSourceCoverage(rawProduct.table, sourceCounts.row) : undefined,
-        [rawProduct.table, sourceCounts.row],
+        () => rawProduct.table && sourceCounts.row ? withEnabledProducts(withSourceCoverage(rawProduct.table, sourceCounts.row), reports, azureSelected) : undefined,
+        [rawProduct.table, sourceCounts.row, reports, azureSelected],
     );
     const byProduct: TableResult = {
         ...rawProduct,
@@ -185,12 +188,16 @@ export function OverviewStage() {
     const cowork = [...figures.entries()].find(([name]) => /cowork/i.test(name))?.[1];
     const studio = [...figures.entries()].find(([name]) => /studio/i.test(name))?.[1];
     const azure = [...figures.entries()].find(([name]) => AZURE_PRODUCT.test(name))?.[1];
+    const kpiGrid = reports && azureSelected ? "grid gap-300 md:grid-cols-3"
+        : reports || azureSelected ? "grid gap-300 md:grid-cols-2" : "grid gap-300";
 
     return (
         <Section
             id={stageAnchor("consumption-overview")}
             title="All products"
-            description="Each product's dated credits and cost over the same dates. Credit costs are estimates in US dollars; Azure costs use its billing currency. Missing sources are unknown, not zero."
+            description={azureSelected
+                ? "Each selected product's dated credits and cost over the same dates. Credit costs are estimates in US dollars; Azure costs use its billing currency. Missing sources are unknown, not zero."
+                : "Selected credit sources over the same dates. Costs are estimates in US dollars, not invoices. Missing sources are unknown, not zero."}
             actions={
                 !barRange && presetOptions.length > 1 ? (
                     <SegmentedControl label="Date" options={presetOptions} value={preset} onChange={setPreset} />
@@ -213,30 +220,30 @@ export function OverviewStage() {
 
             {byProduct.error === undefined &&
                 (byProduct.table === undefined ? (
-                    <div className="grid gap-300 md:grid-cols-3">
+                    <div className={kpiGrid}>
                         <QueryLoading />
-                        <QueryLoading />
-                        <QueryLoading />
+                        {reports && <QueryLoading />}
+                        {azureSelected && <QueryLoading />}
                     </div>
                 ) : (
-                    <div className="grid gap-300 md:grid-cols-3">
+                    <div className={kpiGrid}>
                         <KpiCard
                             label="Cowork / Work IQ credits"
                             value={cowork?.credits}
                             detail={<KpiStat label="Cost" value={cowork?.cost} format="money" prefix={CREDIT_CURRENCY} />}
                         />
-                        <KpiCard
+                        {reports && <KpiCard
                             label="Copilot Studio credits"
                             value={studio?.credits}
                             detail={<KpiStat label="Cost" value={studio?.cost} format="money" prefix={CREDIT_CURRENCY} />}
-                        />
-                        <KpiCard
+                        />}
+                        {azureSelected && <KpiCard
                             label="Azure cost"
                             value={azure?.cost}
                             format="money"
                             prefix={azurePrefix}
                             detail={azureCurrency ? `Azure billing currency: ${azureCurrency}` : "Azure billing source"}
-                        />
+                        />}
                     </div>
                 ))}
 
@@ -271,19 +278,19 @@ export function OverviewStage() {
                     emptyTitle="No cost to compare"
                     emptyDescription="None of the products has a cost in these dates."
                 />
-                <OverviewNotes row={notes.row} />
+                <OverviewNotes row={notes.row} studioReports={reports} />
             </div>
         </Section>
     );
 }
 
-function OverviewNotes({ row }: { row: SummaryRow | undefined }) {
+function OverviewNotes({ row, studioReports }: { row: SummaryRow | undefined; studioReports: boolean }) {
     return (
         <NoteCard
             title="Reading these figures"
             notes={[
                 { term: "Selected dates", text: readText(row, "[Reporting Window]") },
-                { term: "Caveat", text: readText(row, "[Reporting Caveat]") },
+                { term: "Caveat", text: studioReports ? readText(row, "[Reporting Caveat]") : undefined },
                 { term: "Rates in use", text: readText(row, "[Rates In Use]") },
             ]}
         />
