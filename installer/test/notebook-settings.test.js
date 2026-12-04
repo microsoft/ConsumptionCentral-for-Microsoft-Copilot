@@ -200,6 +200,18 @@ test('the client secret: read from Key Vault, or with no Key Vault written in, a
   ]);
 });
 
+test('API-only with no Key Vault writes a working secret into every notebook that signs in as the app', () => {
+  const inline = install({ mode: 'notebook' });
+  inline.config.apiOnly = true;
+  inline.config.dataSources = { ...inline.config.dataSources, coworkCredits: 'skip', coworkTasks: 'skip', studioCredits: 'skip', github: 'skip', commercialTerms: 'skip', costManagement: 'api', azureAi: 'api', orgData: 'api' };
+  for (const key of ['costManagement', 'azureAi', 'orgGraph']) {
+    const text = prepared(key, notebookSettings(inline.ctx, info(key)));
+    assert.ok(text.includes(`= '${SECRET}'  # ${INLINE_SECRET_NOTE}`), key);
+    assert.doesNotMatch(text, /^[^#\n]*credentials\.getSecret/m, key);
+    assert.ok(!text.includes(VAULT), key);
+  }
+});
+
 test('githubTokenSecret: the Key Vault read, or with no Key Vault the token itself', () => {
   assert.equal(GITHUB_PAT_SECRET, 'consumption-central-github-pat');
   for (const mode of /** @type {SecretMode[]} */ (['keyvault', 'keyvault-admin'])) {

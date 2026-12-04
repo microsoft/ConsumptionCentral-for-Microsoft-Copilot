@@ -1221,9 +1221,6 @@ export function writeAdminPack(ctx) {
  */
 export async function ensureIdentity(ctx, who) {
   const { ui, config } = ctx;
-  if (config.apiOnly && secretMode(config) === 'notebook') {
-    throw new Error('API-only installs require secure credential storage; configure Key Vault instead of inline notebook secrets.');
-  }
   const ds = config.dataSources;
   if (!secretWanted(ds) && !appNeeded(config)) {
     ui.ok('These choices need no app registration or secret');

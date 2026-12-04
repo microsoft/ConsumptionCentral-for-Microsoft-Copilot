@@ -233,7 +233,6 @@ export function parseCli(argv, env = process.env) {
   if (values.run && command !== 'upload') throw new Error('--run goes with upload.');
   if (values['accept-drop'] && command !== 'run') throw new Error('--accept-drop goes with run.');
   const noVaultFlag = values['no-key-vault'] ? '--no-key-vault' : values['secret-in-notebook'] ? '--secret-in-notebook' : undefined;
-  if (values['api-only'] && noVaultFlag) throw new Error('--api-only requires secure credential storage; inline notebook secrets are not supported.');
   if (noVaultFlag && command !== 'install') throw new Error(`${noVaultFlag} goes with install.`);
   if (values['key-vault'] && command !== 'install') throw new Error('--key-vault goes with install.');
   if (values['key-vault'] && noVaultFlag) throw new Error(`--key-vault can't go with ${noVaultFlag}.`);

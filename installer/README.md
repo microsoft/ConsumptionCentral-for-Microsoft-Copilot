@@ -41,11 +41,14 @@ service, monthly funding and tenant balance views; these overlap and must not be
 Completed Graph Cowork and Work IQ weeks populate the existing Cowork consumption/cost views.
 Graph does **not** provide task categories, task outcomes, session duration or spending-policy limits.
 
-This profile requires secure credential storage in an accessible Key Vault or a pre-provisioned
-Fabric bearer-connection store; unlike the legacy Fabric profile, it never defaults or falls
-back to putting credentials in notebook source.
-`--no-key-vault` and `--secret-in-notebook` are rejected. Reusing an existing app does not recover
-its secret: use the supported vault setup and explicitly approve any new credential or access.
+Like any new Fabric install, this profile keeps the client secret in the notebooks by default,
+so it needs no Azure subscription or Key Vault: the installer warns that anyone with a role in
+the workspace can read it, asks you to confirm, and refuses to write it into a workspace connected
+to Git. Choose **Azure Key Vault** when asked, or run `install --api-only --key-vault`, to keep it
+out of the notebooks. With `--yes`, `--no-key-vault` (or `--secret-in-notebook`) works with
+`--api-only` too. Reusing an existing app does not recover its secret: paste it, or let the
+installer create a new one.
+A pre-provisioned Fabric bearer-connection store is a further option.
 For Fabric bearer mode, the private install record uses `keyVault.mode: "fabric-connection"`.
 `notebookConnection.probeNotebookId` identifies the credential-store notebook and
 `notebookConnection.localConnectionId` is the Graph connection's **notebook-local** ID.
@@ -220,7 +223,7 @@ or both):
 
 | Option | You need | Use it when |
 |---|---|---|
-| **No Key Vault: keep secrets in the notebooks** (legacy profile only) | Nothing in Azure: no subscription and no vault | Explicit legacy installs only; rejected by the new app-only default. Anyone with a role in the workspace can read the secrets. |
+| **No Key Vault: keep secrets in the notebooks** (default for a new Fabric install) | Nothing in Azure: no subscription and no vault | You have no Azure subscription, or don't want a vault. Anyone with a role in the workspace can read the secrets, and the installer won't write them into a workspace connected to Git. With `--yes`, add `--no-key-vault`. |
 | **Azure Key Vault**, written by the installer | Contributor to create a vault, or write access to an existing one | You want workspace roles not to expose the secrets. Or run `install --key-vault`. |
 | **A vault admin will add the secret for me** | Read access to the vault: Key Vault Secrets User, or secret Get and List on an access policy | You want Key Vault but can't write to the vault and can't create one. Offered when the installer finds you can't write. |
 

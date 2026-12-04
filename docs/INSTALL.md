@@ -26,7 +26,8 @@ line, `--target fabric` or `--target pax` answers it. An install stays on the ro
 **New Fabric installs now default to app-registration API collection without Viva Insights.**
 Use the terminal source-checkout command
 `node .\installer\bin\consumption-central-installer.js install --api-only --use-az --config .\cc-api-setup.json`.
-This profile uses Graph credit APIs and secure credential storage; other sources are opt-in.
+This profile uses Graph credit APIs; like any new Fabric install it keeps the client secret in
+the notebooks by default (no Key Vault needed, after a warning), and other sources are opt-in.
 Delegated Studio reports and their Power Automate scheduler are a separate optional feature,
 not a setup prerequisite. Existing records keep their choices: `install --api-only` explicitly
 resets sources to the core default; `--legacy-sources` selects the older Viva/CSV profile.
@@ -94,10 +95,10 @@ your IT team.
    register it. See [If you can't register apps](../installer/README.md#if-you-cant-register-apps).
    The semantic model's connection to the Lakehouse signs in as the app, so even a CSV-only
    install with the model has one.
-5. **Where the secrets go:** the app-only default requires an accessible Key Vault or an
-   explicitly configured Fabric bearer-connection store; it rejects inline notebook secrets.
-   The older legacy profile supports notebook storage. If you can't write to the vault,
-   a vault admin can add the secret. See
+5. **Where the secrets go:** by default, in the notebooks, so no Azure subscription or Key Vault
+   is needed. The installer warns that workspace roles can read them, asks you to confirm, and
+   won't write them into a workspace connected to Git. Choose Azure Key Vault instead to keep
+   them out of the notebooks; if you can't write to the vault, a vault admin can add the secret. See
    [Where the secrets go](../installer/README.md#where-the-secrets-go).
 
 </details>
