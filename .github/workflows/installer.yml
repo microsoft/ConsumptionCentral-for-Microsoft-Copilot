@@ -182,15 +182,22 @@ jobs:
           # Exercise the choices in the packaged installer, not the source checkout.
           foreach ($route in 'fabric', 'pax') {
             $default = if ($route -eq 'fabric') { $preview } else { $pax }
-            if ((Get-Content -Raw (Join-Path $default 'graph-permissions.txt')) -match 'CopilotCostManagement.Read.All' -or
-                (Test-Path (Join-Path $default 'flows\consumption-central-studio-credit-reports-preview-flow.json'))) { throw "$route enabled a credit API by default." }
+            $permissions = Get-Content -Raw (Join-Path $default 'graph-permissions.txt')
+            if ($route -eq 'fabric') {
+              if ($permissions -notmatch 'CopilotCostManagement.Read.All') { throw 'Fabric default is missing the Graph application permission.' }
+              if (-not (Test-Path (Join-Path $default 'notebooks\Ingest_Copilot_Cost_Management.ipynb'))) { throw 'Fabric default is missing Graph ingestion.' }
+              foreach ($notebook in 'Ingest_Viva_Consumption', 'Ingest_Studio', 'Ingest_Azure_AI') {
+                if (Test-Path (Join-Path $default "notebooks\$notebook.ipynb")) { throw "Fabric default enabled optional $notebook ingestion." }
+              }
+            } elseif ($permissions -match 'CopilotCostManagement.Read.All') { throw 'PAX enabled the optional Graph credit API by default.' }
+            if (Test-Path (Join-Path $default 'flows\consumption-central-studio-credit-reports-preview-flow.json')) { throw "$route enabled delegated Studio reports by default." }
             $out = Join-Path $env:RUNNER_TEMP "credit-$route"
             & $exe preview --target $route --data 'costManagement=api,studioCredits=reports' --config (Join-Path $env:RUNNER_TEMP "credit-$route.json") --out $out
             if ($LASTEXITCODE) { throw "$route credit API preview failed." }
             $flow = Get-Content -Raw (Join-Path $out 'flows\consumption-central-studio-credit-reports-preview-flow.json') | ConvertFrom-Json
             if ($flow.actions.Submit_Feature.inputs.parameters.ReportName -ne 'FeatureDetailsPerResource' -or
                 $flow.actions.Submit_Billing.inputs.parameters.ReportName -ne 'BillingDetailsPerEnvironment') { throw "$route is missing the paired Studio reports." }
-            if ((Get-Content -Raw (Join-Path $out 'graph-permissions.txt')) -notmatch 'CopilotCostManagement.Read.All') { throw "$route is missing the opt-in Graph permission." }
+            if ((Get-Content -Raw (Join-Path $out 'graph-permissions.txt')) -notmatch 'CopilotCostManagement.Read.All') { throw "$route credit API profile is missing the Graph permission." }
             if ($route -eq 'fabric') {
               if (-not (Test-Path (Join-Path $out 'notebooks\Ingest_Copilot_Cost_Management.ipynb'))) { throw 'Missing Graph ingestion notebook.' }
             } else {

@@ -24,7 +24,7 @@ from check_pbit_defaults import decode  # noqa: E402
 MANIFEST = ROOT / "installer-assets.json"
 NOTEBOOK_DIR = ROOT / "2. Fabric" / "notebooks"
 
-TOP_LEVEL = {"$comment", "version", "templates", "notebooks", "app"}
+TOP_LEVEL = {"$comment", "version", "templates", "notebooks", "app", "fabricApp"}
 NOTEBOOK_FIELDS = {"key", "name", "path", "credentials", "values", "expressions", "patches", "secret",
                    "reads", "writes", "landing", "loadSummary", "run", "exclusiveGroup"}
 LIST_FIELDS = ("values", "expressions", "patches", "reads", "writes")
@@ -230,12 +230,15 @@ class Manifest(unittest.TestCase):
 
     def test_every_path_exists(self):
         paths = [t["path"] for t in self.manifest["templates"].values()]
-        paths += [n["path"] for n in self.notebooks] + [self.manifest["app"]["path"]]
+        paths += [n["path"] for n in self.notebooks]
+        paths += [self.manifest[key]["path"] for key in ("app", "fabricApp")]
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).exists(), f"{path} does not exist")
-        self.assertTrue((ROOT / self.manifest["app"]["path"]).is_dir())
-        self.assertEqual(set(self.manifest["app"]), {"path"})
+        for key in ("app", "fabricApp"):
+            with self.subTest(app=key):
+                self.assertTrue((ROOT / self.manifest[key]["path"]).is_dir())
+                self.assertEqual(set(self.manifest[key]), {"path"})
 
     def test_templates_are_the_shipped_pbits(self):
         shipped = {p.relative_to(ROOT).as_posix() for p in ROOT.glob("*/*.pbit") if p.parent.name != "archive"}
