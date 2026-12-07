@@ -78,13 +78,29 @@ test("the Fabric template's report is PBIR: its definition and static resources,
   for (const p of parts.filter((x) => x.path.endsWith('.json'))) JSON.parse(p.data.toString('utf8'));
 });
 
-test('the default API report binds real Graph columns and excludes optional/stale and legacy visuals', () => {
+/** @param {import('../src/transform/report.js').ReportParts} parts */
+const pagesMetadata = (parts) => JSON.parse(/** @type {any} */ (parts.find((p) => p.path === 'definition/pages/pages.json')).data.toString());
+/** @param {import('../src/transform/report.js').ReportParts} parts */
+const pageFolders = (parts) => new Set(parts.filter((p) => p.path.endsWith('/page.json')).map((p) => p.path.split('/')[2]));
+/** @param {string[]} order @param {string[]} added */
+const withApiPages = (order, added) => {
+  const at = order.indexOf('how-to-read');
+  return [...order.slice(0, at), ...added, ...order.slice(at)];
+};
+
+test('the default API report keeps the full template report and adds the API source page before How to read', () => {
   const file = /** @type {string} */ (realSources().modelFile);
   const original = readTemplateReport(readFileSync(file));
+  const templatePages = pagesMetadata(original);
   const parts = withApiSourcePage(original);
-  const metadata = JSON.parse(/** @type {any} */ (parts.find((p) => p.path === 'definition/pages/pages.json')).data.toString());
-  assert.equal(metadata.activePageName, API_PAGE);
-  assert.equal(metadata.pageOrder[0], API_PAGE);
+  const metadata = pagesMetadata(parts);
+  assert.ok(templatePages.pageOrder.includes('how-to-read'));
+  assert.deepEqual(metadata.pageOrder, withApiPages(templatePages.pageOrder, [API_PAGE]));
+  assert.equal(metadata.activePageName, templatePages.pageOrder[0], 'opens on the first page');
+  assert.deepEqual(pageFolders(parts), new Set([...pageFolders(original), API_PAGE]));
+  for (const p of original.filter((p) => p.path !== 'definition/pages/pages.json')) {
+    assert.deepEqual(parts.find((next) => next.path === p.path), p, p.path);
+  }
   const model = loadTemplateModel(file).model;
   for (const p of parts.filter((p) => p.path.startsWith(`definition/pages/${API_PAGE}/`) && p.path.endsWith('/visual.json'))) {
     const visual = JSON.parse(p.data.toString()).visual;
@@ -96,12 +112,13 @@ test('the default API report binds real Graph columns and excludes optional/stal
       assert.ok(table?.columns?.some((column) => column.name === c.Property), projection.queryRef);
     }
   }
-  assert.deepEqual(metadata.pageOrder, [API_PAGE], 'no legacy task, policy or optional Studio pages');
   assert.ok(!parts.some((p) => p.path.includes('/api_studio_snapshot/')), 'stale snapshot data must not enable an optional visual');
-  for (const p of original.filter((p) => !p.path.startsWith('definition/pages/'))) {
-    assert.deepEqual(parts.find((next) => next.path === p.path), p);
-  }
   assert.deepEqual(withApiSourcePage(parts), parts, 'repair is idempotent');
+
+  const noGuide = original.map((p) => (p.path === 'definition/pages/pages.json'
+    ? { ...p, data: Buffer.from(JSON.stringify({ ...templatePages, pageOrder: templatePages.pageOrder.filter((/** @type {string} */ n) => n !== 'how-to-read') })) }
+    : p));
+  assert.equal(pagesMetadata(withApiSourcePage(noGuide)).pageOrder.at(-1), API_PAGE, 'without How to read, the API page goes last');
 });
 
 test('API resource and Azure billing detail is enabled only for configured APIs and uses current model fields', () => {
@@ -109,6 +126,8 @@ test('API resource and Azure billing detail is enabled only for configured APIs 
   const original = readTemplateReport(readFileSync(file));
   const options = { studioReports: true, studioSnapshot: true, azure: true };
   const parts = withApiSourcePage(original, options);
+  const templateOrder = pagesMetadata(original).pageOrder;
+  assert.deepEqual(pagesMetadata(parts).pageOrder, withApiPages(templateOrder, [API_PAGE, API_DETAIL_PAGE]));
   const template = loadTemplateModel(file);
   const model = buildModel(template, { server: 'test.datawarehouse.fabric.microsoft.com', database: 'Test', studioReports: true }).model;
   const visuals = parts.filter((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`) && p.path.endsWith('/visual.json'));
@@ -132,8 +151,8 @@ test('API resource and Azure billing detail is enabled only for configured APIs 
   assert.ok(parts.some((p) => p.path.includes('/api_studio_snapshot/')), 'snapshot requires explicit source opt-in');
   const graphOnly = withApiSourcePage(parts);
   assert.ok(!graphOnly.some((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`)));
-  const metadata = JSON.parse(/** @type {any} */ (graphOnly.find((p) => p.path === 'definition/pages/pages.json')).data.toString());
-  assert.ok(!metadata.pageOrder.includes(API_DETAIL_PAGE));
+  assert.deepEqual(pagesMetadata(graphOnly).pageOrder, withApiPages(templateOrder, [API_PAGE]));
+  assert.deepEqual(graphOnly, withApiSourcePage(original), 'dropping the opt-ins removes only their page');
 });
 
 test("a template's report leaves out Desktop's copy of the AppSource visuals and everything else outside its definition", () => {

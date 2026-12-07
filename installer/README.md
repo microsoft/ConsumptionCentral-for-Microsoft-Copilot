@@ -88,12 +88,13 @@ Product-specific totals use its `serviceName` tag; a missing tag stays **Unattri
 Studio. The service-level Azure fact and product-level PAYG fact overlap and must not be added.
 Studio credit quantities include only the verified Copilot Credit meter, not arbitrary meter units.
 
-The default report contains only **API source data**, with Graph service usage, funding and
-balances. Legacy task, policy and CSV pages are excluded. Explicit Studio or Azure opt-ins add
-only their relevant visuals and detail page. Existing optional-source files/tables do not enable
-these report visuals or the app's optional Studio panels. An entitlement-only snapshot is shown
-as such; it does not fabricate daily/resource usage or funding allocations. Snapshots are cumulative
-tenant balances and must not be summed across dates or added to feature or Graph totals.
+The report keeps every Consumption Central page and adds an **API source data** page, just before
+**How to read**, with Graph service usage, funding and balances. It opens on the first page.
+Explicit Studio or Azure opt-ins add only their relevant visuals and detail page. Existing
+optional-source files/tables do not enable these report visuals or the app's optional Studio panels.
+An entitlement-only snapshot is shown as such; it does not fabricate daily/resource usage or
+funding allocations. Snapshots are cumulative tenant balances and must not be summed across dates
+or added to feature or Graph totals.
 With Studio reports enabled, the model preserves the current daily resource details across month
 boundaries and relates their usage dates to the Date table; it does not discard older days by taking
 only the latest monthly snapshot. Legacy CSV-mode partitions are unchanged. The additional
