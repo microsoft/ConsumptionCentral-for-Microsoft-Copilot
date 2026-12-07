@@ -112,6 +112,23 @@ describe("ChartPanel headline placement", () => {
     });
 });
 
+describe("ChartPanel sizing", () => {
+    it("fixes the plot to plotHeight and lets the drawn card fit its content", () => {
+        renderChart(undefined, { plotHeight: 180 });
+        const plot = screen.getByTestId("vega").parentElement?.parentElement;
+        expect(plot).toHaveStyle({ height: "180px" });
+        expect(screen.getByTestId("vega").closest("[style*='height: 300px']")).toBeNull();
+    });
+
+    it("keeps the fixed card height while loading", () => {
+        const { container } = renderChart(undefined, {
+            plotHeight: 180,
+            result: { table: undefined, error: undefined, isLoading: true, refetch: () => {} },
+        });
+        expect(container.querySelector("[style*='height: 300px']")).not.toBeNull();
+    });
+});
+
 describe("ChartPanel drawable data", () => {
     it("names a chart even though its title is owned by the outer frame", () => {
         renderChart();

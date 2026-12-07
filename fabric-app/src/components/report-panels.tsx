@@ -73,13 +73,19 @@ interface PanelProps {
     height: number;
     emptyTitle: string;
     emptyDescription: ReactNode;
+    /**
+     * Lets the drawn content set its own height and fill its grid row,
+     * so side-by-side cards match. `height` still sizes the loading, error and empty states.
+     */
+    fitContent?: boolean;
     children: (table: DataTable) => ReactNode;
 }
 
 /** Sizes a chart or grid, standing in for it while its query loads, fails or comes back empty. */
-export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, children }: PanelProps) {
+export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, fitContent, children }: PanelProps) {
+    const drawn = result.error === undefined && !result.isLoading && table !== undefined && table.rows.length > 0;
     return (
-        <div className="flex flex-col" style={{ height }}>
+        <div className={cn("flex flex-col", fitContent && drawn && "h-full")} style={fitContent && drawn ? undefined : { height }}>
             {result.error !== undefined ? (
                 <QueryError className="h-full" message={result.error} onRetry={result.refetch} />
             ) : result.isLoading || !table ? (
@@ -107,9 +113,14 @@ interface ChartPanelProps extends Omit<PanelProps, "children"> {
      * above the card, so side-by-side cards stay level when only one has a headline.
      */
     headlineInside?: boolean;
+    /**
+     * Fixes the plot's own height, axes included, rather than filling the panel:
+     * the card grows to fit it and stretches to its grid row, with the plot at the top.
+     */
+    plotHeight?: number;
 }
 
-export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, headlineInside, ...panel }: ChartPanelProps) {
+export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, headlineInside, plotHeight, ...panel }: ChartPanelProps) {
     const shown = headlineTable ?? panel.table ?? panel.result.table;
     const text = useMemo(() => (headline && shown ? headline(shown) : undefined), [headline, shown]);
     // ChartFrame owns the visible header, so Vega needs its accessible name separately.
@@ -118,13 +129,13 @@ export function ChartPanel({ spec, title, subtitle, capabilities, headline, head
         description: "description" in spec && typeof spec.description === "string" && spec.description.trim() ? spec.description : title,
     }) as VisualizationSpec, [spec, title]);
     return (
-        <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)}>
+        <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)} fitContent={plotHeight !== undefined}>
             {(table) =>
                 headlineInside ? (
-                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} headline={text} />
+                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} headline={text} plotHeight={plotHeight} />
                 ) : (
                     <Headlined text={text}>
-                        <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} />
+                        <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} plotHeight={plotHeight} />
                     </Headlined>
                 )
             }
@@ -133,6 +144,7 @@ export function ChartPanel({ spec, title, subtitle, capabilities, headline, head
 }
 
 const STATUS_MS = 3000;
+const FILL = { height: "100%" };
 
 /**
  * Frames a chart with its title and an actions menu: copy the chart as a
@@ -145,6 +157,7 @@ function ChartFrame({
     spec,
     capabilities,
     headline,
+    plotHeight,
 }: {
     title: string;
     subtitle: string;
@@ -153,6 +166,7 @@ function ChartFrame({
     capabilities: ChartPanelProps["capabilities"];
     /** A headline shown inside the card, above the plot; left out of captured pictures. */
     headline?: string;
+    plotHeight?: number;
 }) {
     const { theme } = useThemeContext();
     const container = useRef<VisualContainerHandle>(null);
@@ -226,9 +240,10 @@ function ChartFrame({
                             {headline}
                         </p>
                     )}
-                    <div className="relative min-h-0 flex-1">
+                    <div className={cn("relative min-h-0", plotHeight === undefined ? "flex-1" : "shrink-0")} style={plotHeight === undefined ? undefined : { height: plotHeight }}>
                         <div className={cn("h-full", empty && "invisible")} aria-hidden={empty || undefined}>
-                            <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} />
+                            {/* Inside a card the visual measures a zero-height wrapper and falls back to 200px; fill this box instead. */}
+                            <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} style={FILL} />
                         </div>
                         {empty && (
                             <div className="absolute inset-0">

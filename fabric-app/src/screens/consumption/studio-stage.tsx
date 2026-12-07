@@ -59,6 +59,8 @@ const KPI_GRID = "grid grid-cols-2 gap-300 xl:grid-cols-5 [&>*:first-child]:col-
 const money = moneyCell(CREDIT_CURRENCY);
 // The headline adds 40px above this frame; each breakdown stays within 520px overall.
 const BREAKDOWN_CHART = { perRow: 36, chrome: 130, min: 220, max: 480 };
+// The plot alone: its bars plus the value axis and its title below them.
+const BREAKDOWN_PLOT = { perRow: 36, chrome: 64, min: 136, max: 414 };
 // A label on each of ~90 daily bars can't fit; the tooltip carries the numbers.
 const NO_STACK_LABELS = { disableStackedDataLabels: true };
 
@@ -356,12 +358,13 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 </p>
             )}
 
-            <div className="grid grid-cols-1 items-start gap-500 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-500 lg:grid-cols-2">
                 {!hasModels ? <QueryEmpty title="Model consumption unavailable" description="No model-level Studio consumption source is loaded. A tenant entitlement snapshot does not identify models." /> : <ChartPanel
                     result={breakdown}
                     table={models}
                     spec={breakdownSource.vegaLiteSpec}
                     height={rowChartHeight(models?.rows.length ?? 3, BREAKDOWN_CHART)}
+                    plotHeight={rowChartHeight(models?.rows.length ?? 3, BREAKDOWN_PLOT)}
                     title={cost ? "Cost by model" : "Consumption by model"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
                     headlineInside
@@ -374,6 +377,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                     table={features}
                     spec={breakdownSource.vegaLiteSpec}
                     height={rowChartHeight(features?.rows.length ?? 3, BREAKDOWN_CHART)}
+                    plotHeight={rowChartHeight(features?.rows.length ?? 3, BREAKDOWN_PLOT)}
                     title={cost ? "Cost by feature" : "Consumption by feature"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
                     headlineInside

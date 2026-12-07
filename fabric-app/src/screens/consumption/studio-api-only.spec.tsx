@@ -238,10 +238,10 @@ describe("Azure PAYG visibility", () => {
     });
 });
 
-function chartFrame(title: string): HTMLElement {
-    let node = screen.getByRole("heading", { name: title }).parentElement!;
-    while (!node.style.height) node = node.parentElement!;
-    return node;
+function plotFrame(title: string): HTMLElement {
+    let card = screen.getByRole("heading", { name: title }).parentElement!;
+    while (!card.querySelector("[data-testid=studio-chart]")) card = card.parentElement!;
+    return card.querySelector<HTMLElement>("[data-testid=studio-chart]")!.parentElement!.parentElement!;
 }
 
 describe("Studio breakdown layout", () => {
@@ -259,11 +259,13 @@ describe("Studio breakdown layout", () => {
         };
     });
 
-    it("sizes each captured breakdown independently, including its headline space", () => {
+    it("sizes each breakdown plot to its own rows while the cards share a stretched row", () => {
         render(<StudioStage options={undefined} rates={undefined} />);
-        expect(chartFrame("Consumption by model")).toHaveStyle({ height: "220px" });
-        expect(chartFrame("Consumption by feature")).toHaveStyle({ height: "350px" });
-        expect(chartFrame("Consumption by model").parentElement).toHaveClass("items-start", "lg:grid-cols-2");
+        expect(plotFrame("Consumption by model")).toHaveStyle({ height: "136px" });
+        expect(plotFrame("Consumption by feature")).toHaveStyle({ height: "244px" });
+        const grid = screen.getByRole("heading", { name: "Consumption by model" }).closest(".grid")!;
+        expect(grid).toHaveClass("lg:grid-cols-2");
+        expect(grid).not.toHaveClass("items-start");
     });
 
     it("bounds a dense breakdown and does not inflate its shorter sibling", () => {
@@ -272,8 +274,8 @@ describe("Studio breakdown layout", () => {
         const features = table.rows.filter((row) => row[0] === "Feature");
         state.breakdownTable = { ...table, rows: [...models, ...Array.from({ length: 20 }, () => features).flat()] };
         render(<StudioStage options={undefined} rates={undefined} />);
-        expect(chartFrame("Consumption by model")).toHaveStyle({ height: "220px" });
-        expect(parseFloat(chartFrame("Consumption by feature").style.height)).toBeLessThanOrEqual(520);
+        expect(plotFrame("Consumption by model")).toHaveStyle({ height: "136px" });
+        expect(plotFrame("Consumption by feature")).toHaveStyle({ height: "414px" });
     });
 
     it("names the local controls without changing the report's source-grain controls", () => {
