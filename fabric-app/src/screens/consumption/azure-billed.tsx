@@ -45,12 +45,13 @@ export function AzureBilledPanel({ lens, extra, compareReports = false }: AzureB
     return (
         <div className="flex flex-col gap-300">
             <NotFilteredHint from={[summary.notFilteredBy]} />
-            <div className="grid grid-cols-1 items-start gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
                 <ChartPanel
                     result={daily}
                     spec={source.vegaLiteSpec}
                     capabilities={NO_STACK_LABELS}
                     height={300}
+                    stretch
                     title={cost ? "Pay-as-you-go billed in Azure" : "Pay-as-you-go credits billed in Azure"}
                     headline={headline}
                     subtitle={subtitle}

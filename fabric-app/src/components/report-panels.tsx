@@ -78,14 +78,20 @@ interface PanelProps {
      * so side-by-side cards match. `height` still sizes the loading, error and empty states.
      */
     fitContent?: boolean;
+    /**
+     * Lets the drawn content grow past `height` to fill a taller grid row,
+     * so a chart beside a longer card doesn't leave a blank gap under it.
+     */
+    stretch?: boolean;
     children: (table: DataTable) => ReactNode;
 }
 
 /** Sizes a chart or grid, standing in for it while its query loads, fails or comes back empty. */
-export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, fitContent, children }: PanelProps) {
+export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, fitContent, stretch, children }: PanelProps) {
     const drawn = result.error === undefined && !result.isLoading && table !== undefined && table.rows.length > 0;
+    const size = !drawn ? { height } : fitContent ? undefined : stretch ? { minHeight: height } : { height };
     return (
-        <div className={cn("flex flex-col", fitContent && drawn && "h-full")} style={fitContent && drawn ? undefined : { height }}>
+        <div className={cn("flex flex-col", drawn && (fitContent || stretch) && "h-full")} style={size}>
             {result.error !== undefined ? (
                 <QueryError className="h-full" message={result.error} onRetry={result.refetch} />
             ) : result.isLoading || !table ? (

@@ -120,6 +120,13 @@ describe("ChartPanel sizing", () => {
         expect(screen.getByTestId("vega").closest("[style*='height: 300px']")).toBeNull();
     });
 
+    it("lets a stretched chart grow past its height once drawn", () => {
+        const { container } = renderChart(undefined, { stretch: true });
+        const panel = container.querySelector("[style*='min-height: 300px']");
+        expect(panel).toHaveClass("h-full");
+        expect(container.querySelector("[style*='height: 300px']:not([style*='min-height'])")).toBeNull();
+    });
+
     it("keeps the fixed card height while loading", () => {
         const { container } = renderChart(undefined, {
             plotHeight: 180,

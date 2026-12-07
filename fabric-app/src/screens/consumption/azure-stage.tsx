@@ -261,6 +261,7 @@ function SolutionView({ filters, prefix }: { filters: readonly string[]; prefix:
                     result={daily}
                     spec={dailySource.vegaLiteSpec}
                     height={340}
+                    stretch
                     title="Azure cost over time"
                     subtitle="Each day's cost: models, AI services, then the resources that support them"
                     emptyTitle="No daily cost"

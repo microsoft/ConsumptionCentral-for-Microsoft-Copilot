@@ -265,6 +265,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
             <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
                 <OnDemand
                     id="cowork-by-group"
+                    className="self-start"
                     label={cost ? "Show cost by group" : "Show credits by group"}
                     note="Each group, then its people. The slowest list on this page."
                 >
