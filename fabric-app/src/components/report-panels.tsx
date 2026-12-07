@@ -10,7 +10,7 @@ import { Copy, Download } from "lucide-react";
 import { DataGrid, type GridColumnDef, type Row } from "@microsoft/fabric-datagrid";
 import { VegaVisual, type VegaVisualHandle, type VisualizationSpec } from "@/components/vega-visual";
 import type { DataTable } from "@microsoft/fabric-visuals-core";
-import { VisualContainer, type VisualContainerAction, type VisualContainerHandle } from "@microsoft/fabric-visuals-extensibility";
+import { CAPTURE_EXCLUDE_ATTR, VisualContainer, type VisualContainerAction, type VisualContainerHandle } from "@microsoft/fabric-visuals-extensibility";
 import { backgroundOf, captureChart, copyOrDownloadImage, viewToPng } from "@/lib/chart-image";
 import { fileNameFor } from "@/lib/download";
 import { downloadTableCsv } from "@/lib/table-csv";
@@ -102,9 +102,14 @@ interface ChartPanelProps extends Omit<PanelProps, "children"> {
     headline?: Headline;
     /** The rows the headline reads, when the chart draws only some of them. */
     headlineTable?: DataTable;
+    /**
+     * Puts the headline inside the chart's card, under its title, rather than
+     * above the card, so side-by-side cards stay level when only one has a headline.
+     */
+    headlineInside?: boolean;
 }
 
-export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, ...panel }: ChartPanelProps) {
+export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, headlineInside, ...panel }: ChartPanelProps) {
     const shown = headlineTable ?? panel.table ?? panel.result.table;
     const text = useMemo(() => (headline && shown ? headline(shown) : undefined), [headline, shown]);
     // ChartFrame owns the visible header, so Vega needs its accessible name separately.
@@ -114,11 +119,15 @@ export function ChartPanel({ spec, title, subtitle, capabilities, headline, head
     }) as VisualizationSpec, [spec, title]);
     return (
         <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)}>
-            {(table) => (
-                <Headlined text={text}>
-                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} />
-                </Headlined>
-            )}
+            {(table) =>
+                headlineInside ? (
+                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} headline={text} />
+                ) : (
+                    <Headlined text={text}>
+                        <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} />
+                    </Headlined>
+                )
+            }
         </Panel>
     );
 }
@@ -135,12 +144,15 @@ function ChartFrame({
     table,
     spec,
     capabilities,
+    headline,
 }: {
     title: string;
     subtitle: string;
     table: DataTable;
     spec: VisualizationSpec;
     capabilities: ChartPanelProps["capabilities"];
+    /** A headline shown inside the card, above the plot; left out of captured pictures. */
+    headline?: string;
 }) {
     const { theme } = useThemeContext();
     const container = useRef<VisualContainerHandle>(null);
@@ -208,19 +220,26 @@ function ChartFrame({
                 customActions={actions}
                 maxVisibleButtons={1}
             >
-                <div className="relative h-full min-h-0">
-                    <div className={cn("h-full", empty && "invisible")} aria-hidden={empty || undefined}>
-                        <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} />
-                    </div>
-                    {empty && (
-                        <div className="absolute inset-0">
-                            <QueryEmpty
-                                className="h-full min-h-0 rounded-none border-0"
-                                title="No values to chart"
-                                description="No drawable values are available for this selection. Missing values are unavailable, not zero."
-                            />
-                        </div>
+                <div className="flex h-full min-h-0 flex-col gap-200">
+                    {headline && (
+                        <p className="text-[length:var(--text-300)] leading-300 text-foreground" data-headline="" {...{ [CAPTURE_EXCLUDE_ATTR]: "" }}>
+                            {headline}
+                        </p>
                     )}
+                    <div className="relative min-h-0 flex-1">
+                        <div className={cn("h-full", empty && "invisible")} aria-hidden={empty || undefined}>
+                            <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} />
+                        </div>
+                        {empty && (
+                            <div className="absolute inset-0">
+                                <QueryEmpty
+                                    className="h-full min-h-0 rounded-none border-0"
+                                    title="No values to chart"
+                                    description="No drawable values are available for this selection. Missing values are unavailable, not zero."
+                                />
+                            </div>
+                        )}
+                    </div>
                 </div>
             </VisualContainer>
             <span

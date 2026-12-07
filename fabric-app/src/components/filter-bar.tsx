@@ -34,6 +34,9 @@ import { cn } from "@/lib/utils";
 import { FilterMenu } from "./filter-menu";
 import { SegmentedControl } from "./segmented-control";
 
+/** The people filter's name while the org columns load and settle which column it filters. */
+const PENDING_ORG_LABEL = "People";
+
 const LICENCE_OPTIONS: { id: Licence; label: string }[] = [
     { id: "all", label: "All" },
     { id: "licensed", label: "Licensed" },
@@ -351,7 +354,7 @@ function LabelledSegment<T extends string>({ label, options, value, onChange }: 
  * apply here is called out rather than silently dropped.
  */
 export function FilterBar({ destinationLabel }: { destinationLabel: string }) {
-    const { filters, setFilters, options, optionsError, applicable, orgAttribute, orgAttributes, orgValues } =
+    const { filters, setFilters, options, optionsError, applicable, orgAttribute, orgAttributes, orgAttributesSettled = true, orgValues } =
         useFilterContext();
     const refreshing = useIsRefreshing();
 
@@ -436,14 +439,15 @@ export function FilterBar({ destinationLabel }: { destinationLabel: string }) {
             className="flex flex-wrap items-center gap-x-400 gap-y-200 py-300"
         >
             {has("dateRange") && <DateFilter />}
-            {has("organizations") && orgAttributes.length > 1 && <GroupByFilter />}
+            {has("organizations") && orgAttributesSettled && orgAttributes.length > 1 && <GroupByFilter />}
             {has("organizations") && (
                 // Not keyed by the column: once the org columns load, they may change it while its menu is open.
                 <MultiSelectFilter
                     filterKey="organizations"
-                    label={orgAttribute.label}
-                    allLabel={`All ${orgAttribute.plural}`}
-                    noun={orgAttribute.plural}
+                    // Until the org columns settle, the column in use is only a stand-in, so it isn't named yet.
+                    label={orgAttributesSettled ? orgAttribute.label : PENDING_ORG_LABEL}
+                    allLabel={orgAttributesSettled ? `All ${orgAttribute.plural}` : "All people"}
+                    noun={orgAttributesSettled ? orgAttribute.plural : "people"}
                     choices={orgValues}
                     choicesOf={orgAttribute.column}
                 />

@@ -27,6 +27,7 @@ import { azureEnabled, studioCreditsEnabled, studioReportsEnabled } from "@/lib/
 import { formatCell } from "@/lib/tree-grid";
 import {
     breakdownRows,
+    orgFilterNote,
     groupByChoices,
     groupByFilter,
     offeredGroupBy,
@@ -314,7 +315,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 )}
             </KpiRowState>}
 
-            <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="grid grid-cols-1 items-start gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
                 {hasTenant && <ChartPanel
                     result={daily}
                     spec={dailySpec}
@@ -336,14 +337,14 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                         { term: "Tenant billing period", text: readableDates(readText(row, "[Billing Period]")) },
                         { term: "Concentration", text: readText(row, "[Concentration]") },
                         { term: "User snapshot", text: readText(row, "[Snapshot Note]") },
-                        { term: "Breakdown by", text: canGroup ? undefined : readText(row, "[Org Filter Status]") },
+                        { term: "Breakdown by", text: canGroup ? undefined : orgFilterNote(readText(row, "[Org Filter Status]")) },
                         { term: "Rates in use", text: rates },
                     ]}
                 />
             </div>
 
             <p className="text-300 text-muted-foreground">
-                FeatureDetailsPerResource reports resources and billable features, not verified agent identities.
+                The Copilot Studio resource feature report lists resources and billable features, not verified agent identities.
                 These resource rows are restricted to Product = Copilot Studio; Power Automate and Dataverse are not included.
                 Resource feature rows do not establish active users, tasks, or sessions.
             </p>
@@ -363,6 +364,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                     height={rowChartHeight(models?.rows.length ?? 3, BREAKDOWN_CHART)}
                     title={cost ? "Cost by model" : "Consumption by model"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
+                    headlineInside
                     subtitle="Reported models for Copilot Studio resource credits"
                     emptyTitle="No matching model consumption"
                     emptyDescription="No model-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply model metadata; tenant entitlement balances cannot."
@@ -374,6 +376,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                     height={rowChartHeight(features?.rows.length ?? 3, BREAKDOWN_CHART)}
                     title={cost ? "Cost by feature" : "Consumption by feature"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
+                    headlineInside
                     subtitle="The billable feature each credit was spent on"
                     emptyTitle="No matching feature consumption"
                     emptyDescription="No feature-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply feature metadata; tenant entitlement balances cannot."

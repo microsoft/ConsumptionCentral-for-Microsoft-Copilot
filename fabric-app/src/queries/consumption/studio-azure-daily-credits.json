@@ -19,7 +19,8 @@
       "field": "Credits",
       "type": "quantitative",
       "stack": "zero",
-      "title": "Credits"
+      "title": "Credits",
+      "axis": { "minExtent": 56 }
     },
     "color": {
       "field": "Product",

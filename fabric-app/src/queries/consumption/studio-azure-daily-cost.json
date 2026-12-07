@@ -20,7 +20,7 @@
       "type": "quantitative",
       "stack": "zero",
       "title": "Cost",
-      "axis": { "format": ",~f", "formatType": "number" }
+      "axis": { "format": ",~f", "formatType": "number", "minExtent": 56 }
     },
     "color": {
       "field": "Product",

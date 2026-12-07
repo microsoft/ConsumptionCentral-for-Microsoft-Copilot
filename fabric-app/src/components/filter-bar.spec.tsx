@@ -64,6 +64,38 @@ describe("FilterBar", () => {
         }
     });
 
+    it("names the people filter neutrally until the org column in use is known", () => {
+        const context: FilterContextValue = {
+            filters: defaultFilters,
+            setFilters: () => {},
+            options: undefined,
+            optionsError: undefined,
+            applicable: ["dateRange", "organizations"],
+            orgAttribute: describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE),
+            orgAttributes: [DEFAULT_ORG_ATTRIBUTE],
+            orgAttributesSettled: false,
+            orgValues: undefined,
+        };
+        const view = render(
+            <FilterContext.Provider value={context}>
+                <FilterBar destinationLabel="Agents" />
+            </FilterContext.Provider>,
+        );
+        // Named neutrally, not for the stand-in column, but still there to open.
+        expect(screen.getByRole("button", { name: /^People/ })).toBeInTheDocument();
+        expect(screen.queryByText(new RegExp(describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE).label))).toBeNull();
+        expect(screen.queryByRole("button", { name: /Filter people by/ })).toBeNull();
+
+        view.rerender(
+            <FilterContext.Provider value={{ ...context, orgAttributesSettled: true, orgAttribute: describeOrgAttribute("Department"), orgAttributes: ["Department", DEFAULT_ORG_ATTRIBUTE] }}>
+                <FilterBar destinationLabel="Agents" />
+            </FilterContext.Provider>,
+        );
+        expect(screen.getByRole("button", { name: /Filter people by/ })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Department/ })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^People/ })).toBeNull();
+    });
+
     it("keeps the org menu open as its column changes, and ends a search typed there", () => {
         const organizations = Array.from({ length: 9 }, (_, index) => `Org ${String.fromCharCode(65 + index)}`);
         const departments = Array.from({ length: 9 }, (_, index) => `Department ${index + 1}`);

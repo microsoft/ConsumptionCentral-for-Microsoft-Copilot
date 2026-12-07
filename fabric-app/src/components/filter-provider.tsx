@@ -112,6 +112,8 @@ export function FilterProvider({ applicable, children }: { applicable: readonly 
     // Loaded or failed: either way they've settled which column is in use.
     const columnsResult = fromValueLens ? attributesResult : consumptionResult;
     const columnsSettled = columnsResult.data !== undefined || columnsResult.error !== undefined;
+    // Without Consumption Central there are no columns to wait for.
+    const orgAttributesSettled = columnsSettled || (!fromValueLens && !consumptionConfigured());
 
     const options = useMemo(() => (data?.status === "success" ? toFilterOptions(data.table) : undefined), [data]);
 
@@ -160,6 +162,7 @@ export function FilterProvider({ applicable, children }: { applicable: readonly 
             applicable,
             orgAttribute,
             orgAttributes,
+            orgAttributesSettled,
             orgValues,
             consumptionOrgAttributes,
             requestFilterChoices,
@@ -173,6 +176,7 @@ export function FilterProvider({ applicable, children }: { applicable: readonly 
             applicable,
             orgAttribute,
             orgAttributes,
+            orgAttributesSettled,
             orgValues,
             consumptionOrgAttributes,
             requestFilterChoices,

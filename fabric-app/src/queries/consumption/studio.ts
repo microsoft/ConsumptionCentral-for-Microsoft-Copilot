@@ -104,7 +104,7 @@ const summaryColumns: ColumnMetadataMap = {
     "[Concentration]": { name: "Concentration", displayName: "Concentration" },
     "[Snapshot Note]": { name: "Snapshot Note", displayName: "Snapshot note" },
     "[Org Match Rate]": { name: "Org Match Rate", displayName: "Org match rate", format: FORMAT_PERCENT },
-    "[Org Filter Status]": { name: "Org Filter Status", displayName: "Group By status" },
+    "[Org Filter Status]": { name: "Org Filter Status", displayName: "People filter status" },
 };
 
 /**
@@ -186,6 +186,14 @@ export function studioAzureDaily(lens: ConsumptionLens = "consumption") {
     return { connection, filters: CONSUMPTION_AZURE, query: azureDailyQuery, columnMetadata: azureDailyColumns, vegaLiteSpec: spec as VisualizationSpec };
 }
 
+/** The model's org-match note names the report's Group By slicer; this reads it with the app's own labels. */
+export function orgFilterNote(text: string | undefined): string | undefined {
+    return text
+        ?.replace(/Group By does not apply/g, "Filter people by and Breakdown by do not apply")
+        .replace(/Group By filters/g, "Filter people by narrows")
+        .replace(/Group By/g, "Filter people by");
+}
+
 export type StudioBreakdown = "Model" | "Feature";
 
 const breakdownColumns: ColumnMetadataMap = {
@@ -210,10 +218,45 @@ export function studioBreakdown(lens: ConsumptionLens = "consumption", datedReso
     };
 }
 
+const GUID = /^\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}?$/i;
+
+/**
+ * What a breakdown row is called on screen. The model reports some models
+ * with no name and some features by ID alone; those read as plain words.
+ * Only the label changes, so the figures are as the model returned them.
+ */
+function itemLabel(item: unknown, breakdown: StudioBreakdown): unknown {
+    if (item === null || item === undefined) return item;
+    const text = String(item).trim();
+    if (!text) return breakdown === "Model" ? "Model not reported" : "Feature not reported";
+    if (breakdown === "Feature" && GUID.test(text)) return "Unnamed feature";
+    return item;
+}
+
 /** The rows of one breakdown, for one chart. */
 export function breakdownRows(table: DataTable, breakdown: StudioBreakdown): DataTable {
     const index = table.columns.findIndex((column) => column.name === "Breakdown");
-    return { ...table, rows: table.rows.filter((row) => row[index] === breakdown) };
+    const itemIndex = table.columns.findIndex((column) => column.name === "Item");
+    const rows = table.rows.filter((row) => row[index] === breakdown);
+    if (itemIndex < 0) return { ...table, rows };
+    const labels = rows.map((row) => itemLabel(row[itemIndex], breakdown));
+    const counts = new Map<unknown, number>();
+    for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const seen = new Map<unknown, number>();
+    // The chart groups bars by label, so relabelled rows stay apart by number.
+    const relabelled = rows.map((row, position) => {
+        let label = labels[position];
+        if (label === row[itemIndex]) return row;
+        if ((counts.get(label) ?? 0) > 1) {
+            const n = (seen.get(label) ?? 0) + 1;
+            seen.set(label, n);
+            label = `${String(label)} ${n}`;
+        }
+        const next = [...row];
+        next[itemIndex] = label;
+        return next as typeof row;
+    });
+    return { ...table, rows: relabelled };
 }
 
 const agentsColumns: ColumnMetadataMap = {

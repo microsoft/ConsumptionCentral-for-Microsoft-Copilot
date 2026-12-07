@@ -96,6 +96,22 @@ function rendered(root: object) {
     });
 }
 
+describe("ChartPanel headline placement", () => {
+    it("puts the headline inside the chart's card when asked, as the card's slide title", () => {
+        const { container } = renderChart(undefined, { headline: () => "Process Agent is the largest.", headlineInside: true });
+        const card = container.querySelector('[data-export-title="Monthly trend"]');
+        expect(card?.querySelector("[data-headline]")).toHaveTextContent("Process Agent is the largest.");
+        expect(container.querySelectorAll("[data-headline]")).toHaveLength(1);
+    });
+
+    it("keeps the headline above the card by default", () => {
+        const { container } = renderChart(undefined, { headline: () => "Usage grew." });
+        const card = container.querySelector('[data-export-title="Monthly trend"]');
+        expect(card?.querySelector("[data-headline]")).toBeNull();
+        expect(container.querySelector("[data-headline]")).toHaveTextContent("Usage grew.");
+    });
+});
+
 describe("ChartPanel drawable data", () => {
     it("names a chart even though its title is owned by the outer frame", () => {
         renderChart();
