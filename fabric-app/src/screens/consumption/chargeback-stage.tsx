@@ -118,7 +118,7 @@ function ChargebackContent({ options, rates }: ChargebackStageProps) {
                 <div className="flex flex-wrap items-center gap-200">
                     {periods.length > 0 && (
                         <ChoiceMenu
-                            label="Period"
+                            label="Billing period"
                             allLabel={formatPeriod(periods[0])}
                             choices={periods.slice(1).map((value) => ({ value, label: formatPeriod(value) }))}
                             value={period}
@@ -132,6 +132,7 @@ function ChargebackContent({ options, rates }: ChargebackStageProps) {
                 </div>
             }
         >
+            <p className="text-300 text-muted-foreground">Chargeback follows the billing period, independently of the global date filter.</p>
             <NotFilteredHint from={[result.notFilteredBy]} />
             {result.error !== undefined ? (
                 <QueryError message={result.error} onRetry={result.refetch} />

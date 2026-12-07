@@ -5,7 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Copy, Download } from "lucide-react";
 import { DataGrid, type GridColumnDef, type Row } from "@microsoft/fabric-datagrid";
 import { VegaVisual, type VegaVisualHandle, type VisualizationSpec } from "@/components/vega-visual";
@@ -23,6 +23,7 @@ import { useDataTo } from "@/hooks/data-to.context";
 import { useThemeContext } from "@/hooks/theme.context";
 import { useRowToggles } from "@/hooks/use-row-toggles";
 import { gridHeight } from "@/lib/chart-height";
+import { hasChartMarks } from "@/lib/chart-marks";
 import type { Headline } from "@/lib/headline";
 import { heatDomain, heatRenderer, type HeatDomain } from "@/lib/heat";
 import { leafCount, listTotal } from "@/lib/list-total";
@@ -104,16 +105,18 @@ interface ChartPanelProps extends Omit<PanelProps, "children"> {
 }
 
 export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, ...panel }: ChartPanelProps) {
-    const { theme } = useThemeContext();
     const shown = headlineTable ?? panel.table ?? panel.result.table;
     const text = useMemo(() => (headline && shown ? headline(shown) : undefined), [headline, shown]);
+    // ChartFrame owns the visible header, so Vega needs its accessible name separately.
+    const namedSpec = useMemo(() => ({
+        ...spec,
+        description: "description" in spec && typeof spec.description === "string" && spec.description.trim() ? spec.description : title,
+    }) as VisualizationSpec, [spec, title]);
     return (
         <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)}>
             {(table) => (
                 <Headlined text={text}>
-                    <ChartFrame title={title} subtitle={subtitle} table={table}>
-                        {(visual) => <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} />}
-                    </ChartFrame>
+                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} />
                 </Headlined>
             )}
         </Panel>
@@ -130,17 +133,28 @@ function ChartFrame({
     title,
     subtitle,
     table,
-    children,
+    spec,
+    capabilities,
 }: {
     title: string;
     subtitle: string;
     table: DataTable;
-    children: (visual: RefObject<VegaVisualHandle | null>) => ReactNode;
+    spec: VisualizationSpec;
+    capabilities: ChartPanelProps["capabilities"];
 }) {
+    const { theme } = useThemeContext();
     const container = useRef<VisualContainerHandle>(null);
     const visual = useRef<VegaVisualHandle>(null);
     const [status, setStatus] = useState<string>();
+    const [emptyRender, setEmptyRender] = useState<{ table: DataTable; spec: VisualizationSpec }>();
+    const empty = emptyRender?.table === table && emptyRender.spec === spec;
     const dataTo = useDataTo();
+    const onEvent: NonNullable<ComponentProps<typeof VegaVisual>["onEvent"]> = (event) => {
+        if (event.detail.type === "error") setEmptyRender(undefined);
+        if (event.detail.type !== "render") return;
+        const view = visual.current?.view;
+        setEmptyRender(view && !hasChartMarks(view.scenegraph()) ? { table, spec } : undefined);
+    };
 
     useEffect(() => {
         if (!status) return;
@@ -194,7 +208,20 @@ function ChartFrame({
                 customActions={actions}
                 maxVisibleButtons={1}
             >
-                {children(visual)}
+                <div className="relative h-full min-h-0">
+                    <div className={cn("h-full", empty && "invisible")} aria-hidden={empty || undefined}>
+                        <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} />
+                    </div>
+                    {empty && (
+                        <div className="absolute inset-0">
+                            <QueryEmpty
+                                className="h-full min-h-0 rounded-none border-0"
+                                title="No values to chart"
+                                description="No drawable values are available for this selection. Missing values are unavailable, not zero."
+                            />
+                        </div>
+                    )}
+                </div>
             </VisualContainer>
             <span
                 role="status"

@@ -5,7 +5,7 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { forwardRef } from "react";
+import { forwardRef, useImperativeHandle, type ComponentProps } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DataTable, VisualTheme } from "@microsoft/fabric-visuals-core";
@@ -13,15 +13,21 @@ import { DataToContext } from "@/hooks/data-to.context";
 import { ThemeContext } from "@/hooks/theme.context";
 import { ChartPanel } from "./report-panels";
 
-const { downloadTableCsv, captureChart, copyOrDownloadImage } = vi.hoisted(() => ({
+const { downloadTableCsv, captureChart, copyOrDownloadImage, visual } = vi.hoisted(() => ({
     downloadTableCsv: vi.fn(),
     captureChart: vi.fn(),
     copyOrDownloadImage: vi.fn(),
+    visual: {
+        onEvent: undefined as ((event: CustomEvent<{ type: string }>) => void) | undefined,
+        root: {} as object,
+    },
 }));
 
 vi.mock("@/components/vega-visual", () => ({
-    VegaVisual: forwardRef<unknown, { data: DataTable }>(function VegaVisual({ data }) {
-        return <div data-testid="vega">{data.rows.length} rows</div>;
+    VegaVisual: forwardRef<unknown, { data: DataTable; spec: { description?: string }; onEvent: typeof visual.onEvent }>(function VegaVisual({ data, spec, onEvent }, ref) {
+        visual.onEvent = onEvent;
+        useImperativeHandle(ref, () => ({ view: { scenegraph: () => ({ root: visual.root }) } }));
+        return <div data-testid="vega" role="graphics-document" aria-label={spec.description}>{data.rows.length} rows</div>;
     }),
 }));
 vi.mock("@/lib/table-csv", () => ({ downloadTableCsv }));
@@ -53,7 +59,7 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-function renderChart(dataTo?: string) {
+function renderChart(dataTo?: string, props: Partial<ComponentProps<typeof ChartPanel>> = {}) {
     return render(
         <ThemeContext.Provider value={{ isDark: false, toggleTheme: () => undefined, theme: {} as VisualTheme }}>
             <DataToContext.Provider value={dataTo}>
@@ -66,6 +72,7 @@ function renderChart(dataTo?: string) {
                     subtitle="Active users by month"
                     emptyTitle="No data"
                     emptyDescription="Nothing yet"
+                    {...props}
                 />
             </DataToContext.Provider>
         </ThemeContext.Provider>,
@@ -81,6 +88,70 @@ async function choose(label: string) {
         fireEvent.click(await screen.findByRole("menuitem", { name: label }));
     });
 }
+
+function rendered(root: object) {
+    act(() => {
+        visual.root = root;
+        visual.onEvent?.(new CustomEvent("visual", { detail: { type: "render" } }));
+    });
+}
+
+describe("ChartPanel drawable data", () => {
+    it("names a chart even though its title is owned by the outer frame", () => {
+        renderChart();
+        expect(screen.getByRole("graphics-document", { name: "Monthly trend" })).toBeInTheDocument();
+    });
+
+    it("preserves a meaningful spec description and replaces an empty one", () => {
+        const view = renderChart(undefined, { spec: { mark: "bar", description: "Users active each month" } });
+        expect(screen.getByRole("graphics-document")).toHaveAccessibleName("Users active each month");
+        view.unmount();
+        renderChart(undefined, { spec: { mark: "bar", description: " " } });
+        expect(screen.getByRole("graphics-document")).toHaveAccessibleName("Monthly trend");
+    });
+
+    it("explains an axes-only render without claiming missing values are zero", () => {
+        renderChart();
+        rendered({ role: "axis", items: [] });
+        expect(screen.getByText("No values to chart")).toBeInTheDocument();
+        expect(screen.getByText(/Missing values are unavailable, not zero/)).toBeInTheDocument();
+        expect(screen.queryByRole("graphics-document")).toBeNull();
+        expect(screen.getByRole("heading", { name: "Monthly trend" })).toBeInTheDocument();
+    });
+
+    it("recovers after the visual renders data, including a zero-size mark", () => {
+        renderChart();
+        rendered({ items: [] });
+        rendered({ role: "mark", marktype: "rect", items: [{ bounds: { x1: 0, x2: 0, y1: 0, y2: 10 } }] });
+        expect(screen.queryByText("No values to chart")).toBeNull();
+        expect(screen.getByRole("graphics-document")).toBeInTheDocument();
+    });
+
+    it("does not cover chart rendering errors with the empty overlay", () => {
+        renderChart();
+        rendered({ items: [] });
+        act(() => visual.onEvent?.(new CustomEvent("visual", { detail: { type: "error" } })));
+        expect(screen.queryByText("No values to chart")).toBeNull();
+        expect(screen.getByRole("graphics-document")).toBeInTheDocument();
+    });
+
+    it("preserves query errors, empty results and loading ahead of chart inspection", () => {
+        const refetch = vi.fn();
+        const view = renderChart(undefined, { result: { table, error: "Source unavailable", isLoading: false, refetch } });
+        expect(screen.getByText("Source unavailable")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        expect(refetch).toHaveBeenCalledOnce();
+        expect(screen.queryByTestId("vega")).toBeNull();
+        view.unmount();
+        const empty = renderChart(undefined, { table: { ...table, rows: [] } });
+        expect(screen.getByText("No data")).toBeInTheDocument();
+        expect(screen.queryByTestId("vega")).toBeNull();
+        empty.unmount();
+        renderChart(undefined, { result: { table, error: undefined, isLoading: true, refetch } });
+        expect(screen.getByText("Loading")).toBeInTheDocument();
+        expect(screen.queryByTestId("vega")).toBeNull();
+    });
+});
 
 describe("ChartPanel actions", () => {
     it("keeps the chart's title and puts its actions in a named toolbar", () => {

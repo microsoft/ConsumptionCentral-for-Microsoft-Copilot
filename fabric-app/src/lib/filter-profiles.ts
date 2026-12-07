@@ -319,9 +319,9 @@ export const CONSUMPTION_STUDIO_PEOPLE: FilterProfile = {
 
 const AZURE_NO_AGENT = notApplied("Azure spend isn't recorded per agent.");
 
-/** Azure spend: billed by resource over the stage's own period. */
+/** Azure spend: the loaded billing window, independent of the global date filter. */
 export const CONSUMPTION_AZURE: FilterProfile = {
-    dateRange: notApplied("Azure spend counts its own period, so it keeps this stage's Period."),
+    dateRange: notApplied("Azure spend uses the loaded billing window shown with its figures, independently of the global date filter."),
     organizations: notApplied("Azure is billed by resource, not by person."),
     licence: CREDITS_NO_LICENCE,
     audience: CREDITS_NO_ACTIVITY,

@@ -391,8 +391,8 @@ describe("The landing page's queries", () => {
         const panel = panelNamed(ORG_MENU);
         expect(choices(panel)).toEqual(["Org A", "Org B"]);
 
-        openMenu("Group by");
-        const department = [...panelNamed("Group by").querySelectorAll("button")].find((button) => button.textContent === DEPARTMENT_MENU);
+        openMenu("Filter people by");
+        const department = [...panelNamed("Filter people by").querySelectorAll("button")].find((button) => button.textContent === DEPARTMENT_MENU);
         fireEvent.click(department!);
         await tick(1000);
         expect(sent).toContain("c06 department values");
