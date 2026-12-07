@@ -3,9 +3,12 @@ import { STUDIO_SNAPSHOT_COLUMNS, STUDIO_SNAPSHOT_TABLE } from './studio-snapsho
 
 export const API_PAGE = 'api-source-data';
 export const API_DETAIL_PAGE = 'api-resource-billing';
+/** The API pages go just before this template page, or last when the template has none. */
+export const API_PAGES_BEFORE = 'how-to-read';
 
 /**
- * API-profile pages expose only explicitly selected sources, never stale optional-source tables.
+ * The full template report plus the API pages, which expose only explicitly selected sources,
+ * never stale optional-source tables. The report opens on its first page.
  * @param {import('./report.js').ReportParts} parts
  * @param {{studioReports?: boolean, studioSnapshot?: boolean, azure?: boolean}} [options]
  */
@@ -82,9 +85,14 @@ export function withApiSourcePage(parts, options = {}) {
       { page: API_DETAIL_PAGE, height: detailHeight }));
     detailY += detailHeight + 20;
   }
+  const isApiPart = (/** @type {string} */ path) => path.startsWith(`${root}/`) || path.startsWith(`${detailRoot}/`);
+  /** @type {string[]} */
+  const pageOrder = pages.pageOrder.filter((/** @type {string} */ name) => name !== API_PAGE && name !== API_DETAIL_PAGE);
+  const before = pageOrder.indexOf(API_PAGES_BEFORE);
+  pageOrder.splice(before < 0 ? pageOrder.length : before, 0, API_PAGE, ...(detailCount ? [API_DETAIL_PAGE] : []));
   return [
-    ...parts.filter((p) => !p.path.startsWith('definition/pages/')),
-    encode('definition/pages/pages.json', { ...pages, pageOrder: [API_PAGE, ...(detailCount ? [API_DETAIL_PAGE] : [])], activePageName: API_PAGE }),
+    ...parts.filter((p) => p.path !== 'definition/pages/pages.json' && !isApiPart(p.path)),
+    encode('definition/pages/pages.json', { ...pages, pageOrder, activePageName: pageOrder[0] }),
     encode(`${root}/page.json`, { ...page, name: API_PAGE, displayName: 'API source data', width: 1280, height: options.studioSnapshot ? 1100 : 880 }),
     text('api_heading', 12, 'API source data | app-registration core', 28),
     text('api_contract', 74, 'Daily service usage, monthly funding and current balances are separate, overlapping Graph API views in credits, not currency. Never add them together. Empty tables mean no data was loaded, not zero usage.'),
