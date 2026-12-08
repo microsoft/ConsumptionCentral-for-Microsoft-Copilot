@@ -1066,7 +1066,7 @@ it. The installer's update check lists the releases and takes the newest publish
 one is:
 
 ```powershell
-irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.0/install.ps1 | iex
+irm https://github.com/microsoft/ConsumptionCentral-for-Microsoft-Copilot/releases/download/consumption-central-installer-v0.2.1/install.ps1 | iex
 ```
 
 All installer releases:
