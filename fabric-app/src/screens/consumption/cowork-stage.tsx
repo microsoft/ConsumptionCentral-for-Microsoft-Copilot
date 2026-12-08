@@ -135,7 +135,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                 <div className="flex flex-wrap items-center gap-200">
                     {periods.length > 0 && (
                         <ChoiceMenu
-                            label="Period"
+                            label="Billing period"
                             allLabel={formatPeriod(periods[0])}
                             choices={periods.slice(1).map((value) => ({ value, label: formatPeriod(value) }))}
                             value={period}
@@ -153,7 +153,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
                     )}
                     {groupChoices.length > 0 && (
                         <ChoiceMenu
-                            label="Group by"
+                            label="Breakdown by"
                             allLabel="All users"
                             choices={groupChoices}
                             value={groupBy}
@@ -166,6 +166,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
         >
             <p className="text-300 text-muted-foreground">
                 Microsoft Graph per-user credits are a supported source; Viva Insights is not required.
+                {" "}The billing period controls these figures independently of the global date filter.
             </p>
             <NotFilteredHint from={[summary.notFilteredBy, weekly.notFilteredBy, azure ? azureBilling.notFilteredBy : undefined]} />
             {azureSelected && azureBilling.error !== undefined && <QueryError message={azureBilling.error} onRetry={azureBilling.refetch} />}
@@ -264,6 +265,7 @@ function CoworkContent({ options, rates }: CoworkStageProps) {
             <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
                 <OnDemand
                     id="cowork-by-group"
+                    className="self-start"
                     label={cost ? "Show cost by group" : "Show credits by group"}
                     note="Each group, then its people. The slowest list on this page."
                 >

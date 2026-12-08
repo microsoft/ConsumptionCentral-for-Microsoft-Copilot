@@ -33,6 +33,14 @@ right and keep the product you were on. Below 640 pixels wide the band stacks an
 sideways. [`DESIGN.md`](DESIGN.md) has the design system and [`PRODUCT.md`](PRODUCT.md) who it's
 for and which page shows what.
 
+**Filter people by** chooses the organization column for the global people filter; choose its
+values in the adjacent menu. Consumption Central's **Breakdown by** independently chooses a
+page's chart/table grouping, without changing that people selection. **Billing period** controls
+Cowork and chargeback; Studio's **Tenant billing period** controls tenant totals, not dated
+resource reports or undated user snapshots. The global date filter applies only where supported,
+with exceptions shown beside the figures. Rates and budgets scroll with the page so they do not
+overlap the pinned global filters.
+
 ## Before you deploy
 
 - The product's semantic model, published to a Fabric workspace by its installer or by hand from

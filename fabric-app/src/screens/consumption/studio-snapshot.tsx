@@ -5,6 +5,7 @@ import { parseMissingModelObject } from "@/lib/model-errors";
 import { readNumber, readText } from "@/lib/summary-row";
 import { studioEntitlementSnapshot } from "@/queries/consumption";
 import { useConsumptionSummary } from "./data";
+import { readableDateTime } from "@/lib/format-period";
 
 export function StudioSnapshot({ quietWhenEmpty = false }: { quietWhenEmpty?: boolean }) {
     const result = useConsumptionSummary(studioEntitlementSnapshot());
@@ -21,7 +22,7 @@ export function StudioSnapshot({ quietWhenEmpty = false }: { quietWhenEmpty?: bo
         <div className="flex flex-col gap-300">
             <h3 className="text-400 font-semibold">Tenant entitlement snapshot</h3>
             <p className="text-300 text-muted-foreground">
-                As reported {readText(row, "[Snapshot Date]") ?? "by the licensing API"}. These are tenant entitlement balances,
+                As reported {readableDateTime(readText(row, "[Snapshot Date]")) ?? "by the licensing API"}. These are tenant entitlement balances,
                 not daily usage, active users, or per-agent, model, or feature consumption. They are not added to reporting totals or budget runway.
             </p>
             <NotFilteredHint from={[result.notFilteredBy]} />
@@ -31,7 +32,7 @@ export function StudioSnapshot({ quietWhenEmpty = false }: { quietWhenEmpty?: bo
                 <KpiCard label="PAYG consumed (snapshot)" value={readNumber(row, "[PAYG Consumed]")} />
             </div>
             <p className="text-300 text-muted-foreground">
-                {readText(row, "[Consumption Updated]") ? `Consumption updated: ${readText(row, "[Consumption Updated]")}. ` : ""}
+                {readText(row, "[Consumption Updated]") ? `Consumption updated: ${readableDateTime(readText(row, "[Consumption Updated]"))}. ` : ""}
                 {readText(row, "[Status]") ? `Source status: ${readText(row, "[Status]")}.` : ""}
             </p>
         </div>

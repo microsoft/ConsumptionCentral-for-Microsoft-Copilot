@@ -1,8 +1,10 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { studioEntitlementSnapshot, studioSources, studioCreditsSummary, studioDaily, studioResourceDates, studioResources, studioAgents, studioUsers } from "@/queries/consumption";
+import { studioEntitlementSnapshot, studioSources, studioCreditsSummary, studioDaily, studioResourceDates, studioResources, studioAgents, studioUsers, studioBreakdown } from "@/queries/consumption";
+import type { DataTable } from "@microsoft/fabric-visuals-core";
 import { CONSUMPTION_STUDIO_DATED_RESOURCE, CONSUMPTION_STUDIO_RESOURCE } from "@/lib/filter-profiles";
 import dailyRows from "@/queries/consumption/__fixtures__/studio-daily.rows.json";
+import breakdownRows from "@/queries/consumption/__fixtures__/studio-breakdown.rows.json";
 import { StudioStage } from "./studio-stage";
 import { StudioSnapshot } from "./studio-snapshot";
 import { AzureBilledPanel } from "./azure-billed";
@@ -19,6 +21,7 @@ const state = vi.hoisted(() => ({
     resourceDates: undefined as Record<string, unknown> | undefined,
     resourceDateError: undefined as string | undefined,
     resourceDatesLoading: false,
+    breakdownTable: undefined as DataTable | undefined,
     tableSources: [] as { query: string; filters?: unknown }[],
     asked: [] as string[],
     refetch: vi.fn(),
@@ -46,10 +49,12 @@ vi.mock("./data", async (original) => ({
     useConsumptionTable: (source: { query: string; filters?: unknown }) => {
         state.asked.push(source.query);
         state.tableSources.push(source);
-        return { table: undefined, error: undefined, isLoading: true, refetch: state.refetch };
+        const table = source.query === studioBreakdown().query ? state.breakdownTable : undefined;
+        return { table, error: undefined, isLoading: !table, refetch: state.refetch };
     },
 }));
 vi.mock("@/hooks/theme.context", () => ({ useThemeContext: () => ({ theme: { foreground: "#000000" } }) }));
+vi.mock("@/components/vega-visual", () => ({ VegaVisual: () => <div data-testid="studio-chart" /> }));
 
 beforeEach(() => {
     state.sources = {};
@@ -64,6 +69,7 @@ beforeEach(() => {
     state.resourceDates = undefined;
     state.resourceDateError = undefined;
     state.resourceDatesLoading = false;
+    state.breakdownTable = undefined;
     state.tableSources.length = 0;
     state.refetch.mockClear();
 });
@@ -120,7 +126,7 @@ describe("explicitly opted-in Studio report source grains", () => {
         state.resourceDates = { "[Dated Rows]": dailyRows.length, "[First Date]": "2026-11-26T00:00:00", "[Last Date]": "2026-12-02T00:00:00" };
         render(<StudioStage options={undefined} rates={undefined} />);
         expect(screen.getByText(/Loaded resource dates: 26 Nov 2026 to 2 Dec 2026/)).toBeTruthy();
-        expect(screen.getByText(/Resource and feature views follow the date bar, not the tenant\/PAYG Period control/)).toBeTruthy();
+        expect(screen.getByText(/Resource and feature views follow the date bar, not the Tenant billing period control/)).toBeTruthy();
         expect(state.tableSources.find((source) => source.query === studioResources(true).query)?.filters).toBe(CONSUMPTION_STUDIO_DATED_RESOURCE);
         expect(state.asked).not.toContain(studioUsers().query);
     });
@@ -130,7 +136,7 @@ describe("explicitly opted-in Studio report source grains", () => {
         state.resourceDateError = dateState === "absent" ? "Column 'Usage_Date' in table 'Credit Consumption (Agent)' cannot be found." : undefined;
         state.resourceDates = dateState === "undated" ? { "[Dated Rows]": 0 } : undefined;
         render(<StudioStage options={undefined} rates={undefined} />);
-        expect(screen.getByText(/the date bar and Period control cannot narrow this resource snapshot/)).toBeTruthy();
+        expect(screen.getByText(/the date bar and Tenant billing period control cannot narrow this resource snapshot/)).toBeTruthy();
         if (state.resourceDateError) expect(screen.queryByText(state.resourceDateError)).toBeNull();
         expect(state.tableSources.find((source) => source.query === studioResources().query)?.filters).toBe(CONSUMPTION_STUDIO_RESOURCE);
     });
@@ -229,5 +235,64 @@ describe("Azure PAYG visibility", () => {
         render(<AzureBilledPanel lens="cost" extra={[]} />);
         expect(screen.getByText("No Azure PAYG billing source loaded")).toBeTruthy();
         expect(screen.getByText(/does not establish zero usage or zero charges/)).toBeTruthy();
+    });
+});
+
+function plotFrame(title: string): HTMLElement {
+    let card = screen.getByRole("heading", { name: title }).parentElement!;
+    while (!card.querySelector("[data-testid=studio-chart]")) card = card.parentElement!;
+    return card.querySelector<HTMLElement>("[data-testid=studio-chart]")!.parentElement!.parentElement!;
+}
+
+describe("Studio breakdown layout", () => {
+    beforeEach(() => {
+        state.reportsEnabled = true;
+        state.sources = {
+            "[Tenant Rows]": dailyRows.length,
+            "[Agent Rows]": breakdownRows.length,
+            "[Model Rows]": breakdownRows.filter((row) => row["[Breakdown]"] === "Model").length,
+            "[Feature Rows]": breakdownRows.filter((row) => row["[Breakdown]"] === "Feature").length,
+        };
+        state.breakdownTable = {
+            columns: ["Breakdown", "Item", "Credits", "Cost"].map((name) => ({ name })),
+            rows: breakdownRows.map((row) => [row["[Breakdown]"], row["[Item]"], row["[Credits]"], row["[Cost]"]]),
+        };
+    });
+
+    it("sizes each breakdown plot to its own rows while the cards share a stretched row", () => {
+        render(<StudioStage options={undefined} rates={undefined} />);
+        expect(plotFrame("Consumption by model")).toHaveStyle({ height: "136px" });
+        expect(plotFrame("Consumption by feature")).toHaveStyle({ height: "244px" });
+        const grid = screen.getByRole("heading", { name: "Consumption by model" }).closest(".grid")!;
+        expect(grid).toHaveClass("lg:grid-cols-2");
+        expect(grid).not.toHaveClass("items-start");
+    });
+
+    it("bounds a dense breakdown and does not inflate its shorter sibling", () => {
+        const table = state.breakdownTable!;
+        const models = table.rows.filter((row) => row[0] === "Model");
+        const features = table.rows.filter((row) => row[0] === "Feature");
+        state.breakdownTable = { ...table, rows: [...models, ...Array.from({ length: 20 }, () => features).flat()] };
+        render(<StudioStage options={undefined} rates={undefined} />);
+        expect(plotFrame("Consumption by model")).toHaveStyle({ height: "136px" });
+        expect(plotFrame("Consumption by feature")).toHaveStyle({ height: "414px" });
+    });
+
+    it("names the local controls without changing the report's source-grain controls", () => {
+        state.billingRow = { "[Org Match Rate]": 1 };
+        render(<StudioStage
+            options={{
+                coworkPeriods: [],
+                studioPeriods: ["All days", "2026-11"],
+                groupBy: ["Department"],
+                services: [],
+                costBases: [],
+            }}
+            rates={undefined}
+        />);
+        expect(screen.getByRole("button", { name: /Tenant billing period/ })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /Breakdown by/ })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^Group by/ })).toBeNull();
+        expect(screen.getByText("Credits consumed").closest(".grid")).toHaveClass("grid-cols-2", "xl:grid-cols-5");
     });
 });

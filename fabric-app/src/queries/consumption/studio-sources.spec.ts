@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CONSUMPTION_METADATA, CONSUMPTION_STUDIO_DATED_RESOURCE, CONSUMPTION_STUDIO_RESOURCE } from "@/lib/filter-profiles";
-import { isMissingStudioResourceDate, studioBreakdown, studioEntitlementSnapshot, studioResourceDates, studioResources, studioSources } from "./studio";
+import { breakdownRows, isMissingStudioResourceDate, orgFilterNote, studioBreakdown, studioEntitlementSnapshot, studioResourceDates, studioResources, studioSources } from "./studio";
 
 describe("native Studio source contracts", () => {
     it("dates resources and both feature/model breakdowns only after the optional date capability is confirmed", () => {
@@ -57,5 +57,48 @@ describe("native Studio source contracts", () => {
             expect(source.query).toContain(`'Studio Entitlement Snapshot'[${name}]`);
         }
         expect(source.query).not.toMatch(/SUM|Credit Consumption|Reporting Date|Agent|User/);
+    });
+});
+
+describe("breakdownRows labels", () => {
+    const columns = [{ name: "Breakdown" }, { name: "Item" }, { name: "Credits" }];
+    it("names unreported models and ID-only features without changing their figures", () => {
+        const table = {
+            columns,
+            rows: [
+                ["Model", "", 3252],
+                ["Model", "default", 10],
+                ["Feature", "11111111-2222-4333-8444-555555555555", 7],
+                ["Feature", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", 5],
+                ["Feature", "Process Agent", 40],
+            ],
+        };
+        expect(breakdownRows(table, "Model").rows).toEqual([
+            ["Model", "Model not reported", 3252],
+            ["Model", "default", 10],
+        ]);
+        expect(breakdownRows(table, "Feature").rows).toEqual([
+            ["Feature", "Unnamed feature 1", 7],
+            ["Feature", "Unnamed feature 2", 5],
+            ["Feature", "Process Agent", 40],
+        ]);
+        expect(table.rows[0][1]).toBe("");
+    });
+
+    it("does not number a single unnamed feature", () => {
+        const table = { columns, rows: [["Feature", "11111111-2222-4333-8444-555555555555", 7]] };
+        expect(breakdownRows(table, "Feature").rows).toEqual([["Feature", "Unnamed feature", 7]]);
+    });
+});
+
+describe("orgFilterNote", () => {
+    it("names the app's controls rather than the report's Group By slicer", () => {
+        expect(orgFilterNote("Studio users do not match the org directory, so Group By does not apply on this page.")).toBe(
+            "Studio users do not match the org directory, so Filter people by and Breakdown by do not apply on this page.",
+        );
+        expect(orgFilterNote("40% of Studio users match the org directory - Group By covers only those.")).toBe(
+            "40% of Studio users match the org directory - Filter people by covers only those.",
+        );
+        expect(orgFilterNote(undefined)).toBeUndefined();
     });
 });

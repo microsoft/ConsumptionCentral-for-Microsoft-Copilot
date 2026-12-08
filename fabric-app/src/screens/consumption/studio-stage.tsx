@@ -27,6 +27,7 @@ import { azureEnabled, studioCreditsEnabled, studioReportsEnabled } from "@/lib/
 import { formatCell } from "@/lib/tree-grid";
 import {
     breakdownRows,
+    orgFilterNote,
     groupByChoices,
     groupByFilter,
     offeredGroupBy,
@@ -54,9 +55,12 @@ import { studioDailyEmpty, studioTotalsEmpty } from "./studio-empty";
 import { BREAKDOWN_COST_HEADLINE, BREAKDOWN_CREDITS_HEADLINE, STUDIO_COST_HEADLINE, STUDIO_CREDITS_HEADLINE } from "./headlines";
 import { ChartPanel, KpiRowState, NoteCard, Panel, RollupGrid, type TreeColumn } from "@/components/report-panels";
 
-const KPI_GRID = "grid gap-300 md:grid-cols-2 xl:grid-cols-5";
+const KPI_GRID = "grid grid-cols-2 gap-300 xl:grid-cols-5 [&>*:first-child]:col-span-2 xl:[&>*:first-child]:col-span-1";
 const money = moneyCell(CREDIT_CURRENCY);
-const BREAKDOWN_CHART = { perRow: 36, chrome: 130, min: 220 };
+// The headline adds 40px above this frame; each breakdown stays within 520px overall.
+const BREAKDOWN_CHART = { perRow: 36, chrome: 130, min: 220, max: 480 };
+// The plot alone: its bars plus the value axis and its title below them.
+const BREAKDOWN_PLOT = { perRow: 36, chrome: 64, min: 136, max: 414 };
 // A label on each of ~90 daily bars can't fit; the tooltip carries the numbers.
 const NO_STACK_LABELS = { disableStackedDataLabels: true };
 
@@ -223,8 +227,6 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
               ];
     }, [agents.table, cost, hasResources]);
 
-    const breakdownHeight = rowChartHeight(Math.max(models?.rows.length ?? 3, features?.rows.length ?? 3), BREAKDOWN_CHART);
-
     return (
         <Section
             id="studio-dated-consumption"
@@ -238,7 +240,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 <div className="flex flex-wrap items-center gap-200">
                     {periods.length > 1 && allPeriods && (
                         <ChoiceMenu
-                            label="Period"
+                            label="Tenant billing period"
                             allLabel={formatPeriod(allPeriods)}
                             choices={periods.filter((value) => value !== allPeriods).map((value) => ({ value, label: formatPeriod(value) }))}
                             value={period}
@@ -247,7 +249,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                     )}
                     {canGroup && (
                         <ChoiceMenu
-                            label="Group by"
+                            label="Breakdown by"
                             allLabel="All users"
                             choices={groupChoices}
                             value={groupBy}
@@ -315,7 +317,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 )}
             </KpiRowState>}
 
-            <div className="grid grid-cols-1 gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
+            <div className="grid grid-cols-1 items-start gap-500 xl:grid-cols-[minmax(0,1fr)_320px]">
                 {hasTenant && <ChartPanel
                     result={daily}
                     spec={dailySpec}
@@ -334,36 +336,38 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                 <NoteCard
                     title="About these figures"
                     notes={[
-                        { term: "Billing period", text: readableDates(readText(row, "[Billing Period]")) },
+                        { term: "Tenant billing period", text: readableDates(readText(row, "[Billing Period]")) },
                         { term: "Concentration", text: readText(row, "[Concentration]") },
                         { term: "User snapshot", text: readText(row, "[Snapshot Note]") },
-                        { term: "Group by", text: canGroup ? undefined : readText(row, "[Org Filter Status]") },
+                        { term: "Breakdown by", text: canGroup ? undefined : orgFilterNote(readText(row, "[Org Filter Status]")) },
                         { term: "Rates in use", text: rates },
                     ]}
                 />
             </div>
 
             <p className="text-300 text-muted-foreground">
-                FeatureDetailsPerResource reports resources and billable features, not verified agent identities.
+                The Copilot Studio resource feature report lists resources and billable features, not verified agent identities.
                 These resource rows are restricted to Product = Copilot Studio; Power Automate and Dataverse are not included.
                 Resource feature rows do not establish active users, tasks, or sessions.
             </p>
             {hasResources && resourcesReady && (
                 <p className="text-300 text-muted-foreground">
                     {datedResources
-                        ? `Loaded resource dates: ${resourceDateSpan}. Resource and feature views follow the date bar, not the tenant/PAYG Period control.`
-                        : "These resource rows have no usable usage date in this model; the date bar and Period control cannot narrow this resource snapshot."}
+                        ? `Loaded resource dates: ${resourceDateSpan}. Resource and feature views follow the date bar, not the Tenant billing period control.`
+                        : "These resource rows have no usable usage date in this model; the date bar and Tenant billing period control cannot narrow this resource snapshot."}
                 </p>
             )}
 
-            <div className="grid grid-cols-1 gap-500 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-500 lg:grid-cols-2">
                 {!hasModels ? <QueryEmpty title="Model consumption unavailable" description="No model-level Studio consumption source is loaded. A tenant entitlement snapshot does not identify models." /> : <ChartPanel
                     result={breakdown}
                     table={models}
                     spec={breakdownSource.vegaLiteSpec}
-                    height={breakdownHeight}
+                    height={rowChartHeight(models?.rows.length ?? 3, BREAKDOWN_CHART)}
+                    plotHeight={rowChartHeight(models?.rows.length ?? 3, BREAKDOWN_PLOT)}
                     title={cost ? "Cost by model" : "Consumption by model"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
+                    headlineInside
                     subtitle="Reported models for Copilot Studio resource credits"
                     emptyTitle="No matching model consumption"
                     emptyDescription="No model-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply model metadata; tenant entitlement balances cannot."
@@ -372,9 +376,11 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                     result={breakdown}
                     table={features}
                     spec={breakdownSource.vegaLiteSpec}
-                    height={breakdownHeight}
+                    height={rowChartHeight(features?.rows.length ?? 3, BREAKDOWN_CHART)}
+                    plotHeight={rowChartHeight(features?.rows.length ?? 3, BREAKDOWN_PLOT)}
                     title={cost ? "Cost by feature" : "Consumption by feature"}
                     headline={cost ? BREAKDOWN_COST_HEADLINE : BREAKDOWN_CREDITS_HEADLINE}
+                    headlineInside
                     subtitle="The billable feature each credit was spent on"
                     emptyTitle="No matching feature consumption"
                     emptyDescription="No feature-level consumption rows matched this selection. A detailed API report or optional PPAC export must supply feature metadata; tenant entitlement balances cannot."

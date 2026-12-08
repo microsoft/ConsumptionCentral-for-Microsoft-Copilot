@@ -32,3 +32,16 @@ export function readableDates(text: string | undefined): string | undefined {
         dayMonthYear.format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)))),
     );
 }
+const ISO_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?Z?$/;
+
+/**
+ * A model timestamp, "2026-12-06T00:00:00.000", read "6 Dec 2026"; one with a
+ * time of day keeps it, "6 Dec 2026 14:05". Anything else is left as it is.
+ */
+export function readableDateTime(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    const match = ISO_DATE_TIME.exec(value.trim());
+    if (!match) return readableDates(value);
+    const date = dayMonthYear.format(new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))));
+    return match[4] === "00" && match[5] === "00" ? date : `${date} ${match[4]}:${match[5]}`;
+}

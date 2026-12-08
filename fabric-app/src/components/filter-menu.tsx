@@ -46,8 +46,15 @@ export function FilterMenu({ label, summary, active, children, panelClassName, o
 
         const place = () => {
             const anchor = trigger.getBoundingClientRect();
+            panel.style.maxHeight = "";
+            const below = Math.max(0, window.innerHeight - anchor.bottom - GAP - EDGE);
+            const above = Math.max(0, anchor.top - GAP - EDGE);
+            const openAbove = panel.offsetHeight > below && above > below;
+            const available = Math.max(0, Math.min(window.innerHeight - 2 * EDGE, openAbove ? above : below));
+            panel.style.maxHeight = `${available}px`;
+            const top = openAbove ? anchor.top - GAP - panel.offsetHeight : anchor.bottom + GAP;
             const left = Math.max(EDGE, Math.min(anchor.left, window.innerWidth - panel.offsetWidth - EDGE));
-            panel.style.top = `${anchor.bottom + GAP}px`;
+            panel.style.top = `${Math.max(EDGE, Math.min(top, window.innerHeight - panel.offsetHeight - EDGE))}px`;
             panel.style.left = `${left}px`;
         };
         const onToggle = (event: Event) => {
@@ -61,12 +68,21 @@ export function FilterMenu({ label, summary, active, children, panelClassName, o
         const onResize = () => {
             if (panel.matches(":popover-open")) place();
         };
+        const onScroll = (event: Event) => {
+            if (event.target instanceof Node && panel.contains(event.target)) return;
+            onResize();
+        };
 
         panel.addEventListener("toggle", onToggle);
         window.addEventListener("resize", onResize);
+        window.addEventListener("scroll", onScroll, true);
+        const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(onResize);
+        observer?.observe(panel);
         return () => {
             panel.removeEventListener("toggle", onToggle);
             window.removeEventListener("resize", onResize);
+            window.removeEventListener("scroll", onScroll, true);
+            observer?.disconnect();
         };
     }, []);
 
@@ -89,6 +105,7 @@ export function FilterMenu({ label, summary, active, children, panelClassName, o
                 )}
             >
                 <span className={active ? "opacity-80" : "text-muted-foreground"}>{label}</span>
+                {" "}
                 <span className="max-w-[22ch] truncate font-semibold">{summary}</span>
                 <ChevronDown className="icon-size-100 shrink-0 opacity-70" aria-hidden="true" />
             </button>
@@ -99,7 +116,7 @@ export function FilterMenu({ label, summary, active, children, panelClassName, o
                 role="dialog"
                 aria-label={label}
                 className={cn(
-                    "fixed inset-auto m-0 max-h-[min(70vh,480px)] w-[280px] overflow-y-auto rounded-lg border border-border bg-popover p-300 text-popover-foreground shadow-16",
+                    "fixed inset-auto m-0 max-h-[min(70vh,480px)] w-[280px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-300 text-popover-foreground shadow-16",
                     panelClassName,
                 )}
             >

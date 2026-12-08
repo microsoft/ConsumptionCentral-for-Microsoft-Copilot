@@ -52,7 +52,7 @@ describe("FilterBar", () => {
         expect(requestFilterChoices).not.toHaveBeenCalled();
 
         const menus = [
-            "Group by",
+            "Filter people by",
             describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE).label,
             filterLabel("agentTypes", ""),
             filterLabel("agentNames", ""),
@@ -62,6 +62,38 @@ describe("FilterBar", () => {
             openMenu(menu);
             expect(requestFilterChoices, menu).toHaveBeenCalledOnce();
         }
+    });
+
+    it("names the people filter neutrally until the org column in use is known", () => {
+        const context: FilterContextValue = {
+            filters: defaultFilters,
+            setFilters: () => {},
+            options: undefined,
+            optionsError: undefined,
+            applicable: ["dateRange", "organizations"],
+            orgAttribute: describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE),
+            orgAttributes: [DEFAULT_ORG_ATTRIBUTE],
+            orgAttributesSettled: false,
+            orgValues: undefined,
+        };
+        const view = render(
+            <FilterContext.Provider value={context}>
+                <FilterBar destinationLabel="Agents" />
+            </FilterContext.Provider>,
+        );
+        // Named neutrally, not for the stand-in column, but still there to open.
+        expect(screen.getByRole("button", { name: /^People/ })).toBeInTheDocument();
+        expect(screen.queryByText(new RegExp(describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE).label))).toBeNull();
+        expect(screen.queryByRole("button", { name: /Filter people by/ })).toBeNull();
+
+        view.rerender(
+            <FilterContext.Provider value={{ ...context, orgAttributesSettled: true, orgAttribute: describeOrgAttribute("Department"), orgAttributes: ["Department", DEFAULT_ORG_ATTRIBUTE] }}>
+                <FilterBar destinationLabel="Agents" />
+            </FilterContext.Provider>,
+        );
+        expect(screen.getByRole("button", { name: /Filter people by/ })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: /^Department/ })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^People/ })).toBeNull();
     });
 
     it("keeps the org menu open as its column changes, and ends a search typed there", () => {
@@ -230,5 +262,39 @@ describe("FilterBar's tenant default dates", () => {
         const seen = renderBar(options(true));
         expect(seen.filters.dateRange).toEqual(tenantDefaultFilters.dateRange);
         expect(screen.queryByText(/filter is set but doesn't/)).toBeNull();
+    });
+
+    it("refreshes custom date inputs when options arrive and when filters reset", () => {
+        const bar = (tenant: FilterOptions | undefined, filters: FilterState) => (
+            <FilterContext.Provider value={{
+                filters, setFilters: () => {}, options: tenant, optionsError: undefined,
+                applicable: ["dateRange"], orgAttribute: describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE),
+                orgAttributes: [DEFAULT_ORG_ATTRIBUTE], orgValues: undefined, requestFilterChoices: () => {},
+            }}>
+                <FilterBar destinationLabel="Consumption" />
+            </FilterContext.Provider>
+        );
+        const { rerender } = render(bar(undefined, defaultFilters));
+        rerender(bar(options(false), defaultFilters));
+        const from = document.querySelector<HTMLInputElement>('input[type="date"]')!;
+        const to = document.querySelectorAll<HTMLInputElement>('input[type="date"]')[1];
+        expect([from.value, to.value]).toEqual(["2026-01-01", "2026-10-04"]);
+
+        rerender(bar(options(false), { ...defaultFilters, dateRange: { preset: "custom", from: "2026-02-01", to: "2026-03-01" } }));
+        expect([from.value, to.value]).toEqual(["2026-02-01", "2026-03-01"]);
+        rerender(bar(options(false), defaultFilters));
+        expect([from.value, to.value]).toEqual(["2026-01-01", "2026-10-04"]);
+    });
+
+    it("discards unapplied custom dates on reopening and disables out-of-coverage ranges", () => {
+        renderBar(options(false), defaultFilters);
+        openMenu(filterLabel("dateRange", ""));
+        const from = document.querySelector<HTMLInputElement>('input[type="date"]')!;
+        fireEvent.change(from, { target: { value: "2025-12-01" } });
+        const apply = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        expect(apply.disabled).toBe(true);
+        openMenu(filterLabel("dateRange", ""));
+        expect(from.value).toBe("2026-01-01");
+        expect(apply.disabled).toBe(false);
     });
 });

@@ -1,6 +1,6 @@
 {
   "name": "consumption-central-installer",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Consumption Central installer. Sets up the Consumption Central data pipeline and semantic model in Microsoft Fabric: app registration, Key Vault secret, workspace, Lakehouse, notebooks, pipeline, schedule and first load.",
   "license": "MIT",
   "private": true,

@@ -5,12 +5,12 @@
 // </copyright>
 //-----------------------------------------------------------------------
 
-import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Copy, Download } from "lucide-react";
 import { DataGrid, type GridColumnDef, type Row } from "@microsoft/fabric-datagrid";
 import { VegaVisual, type VegaVisualHandle, type VisualizationSpec } from "@/components/vega-visual";
 import type { DataTable } from "@microsoft/fabric-visuals-core";
-import { VisualContainer, type VisualContainerAction, type VisualContainerHandle } from "@microsoft/fabric-visuals-extensibility";
+import { CAPTURE_EXCLUDE_ATTR, VisualContainer, type VisualContainerAction, type VisualContainerHandle } from "@microsoft/fabric-visuals-extensibility";
 import { backgroundOf, captureChart, copyOrDownloadImage, viewToPng } from "@/lib/chart-image";
 import { fileNameFor } from "@/lib/download";
 import { downloadTableCsv } from "@/lib/table-csv";
@@ -23,6 +23,7 @@ import { useDataTo } from "@/hooks/data-to.context";
 import { useThemeContext } from "@/hooks/theme.context";
 import { useRowToggles } from "@/hooks/use-row-toggles";
 import { gridHeight } from "@/lib/chart-height";
+import { hasChartMarks } from "@/lib/chart-marks";
 import type { Headline } from "@/lib/headline";
 import { heatDomain, heatRenderer, type HeatDomain } from "@/lib/heat";
 import { leafCount, listTotal } from "@/lib/list-total";
@@ -72,13 +73,25 @@ interface PanelProps {
     height: number;
     emptyTitle: string;
     emptyDescription: ReactNode;
+    /**
+     * Lets the drawn content set its own height and fill its grid row,
+     * so side-by-side cards match. `height` still sizes the loading, error and empty states.
+     */
+    fitContent?: boolean;
+    /**
+     * Lets the drawn content grow past `height` to fill a taller grid row,
+     * so a chart beside a longer card doesn't leave a blank gap under it.
+     */
+    stretch?: boolean;
     children: (table: DataTable) => ReactNode;
 }
 
 /** Sizes a chart or grid, standing in for it while its query loads, fails or comes back empty. */
-export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, children }: PanelProps) {
+export function Panel({ result, table = result.table, height, emptyTitle, emptyDescription, fitContent, stretch, children }: PanelProps) {
+    const drawn = result.error === undefined && !result.isLoading && table !== undefined && table.rows.length > 0;
+    const size = !drawn ? { height } : fitContent ? undefined : stretch ? { minHeight: height } : { height };
     return (
-        <div className="flex flex-col" style={{ height }}>
+        <div className={cn("flex flex-col", drawn && (fitContent || stretch) && "h-full")} style={size}>
             {result.error !== undefined ? (
                 <QueryError className="h-full" message={result.error} onRetry={result.refetch} />
             ) : result.isLoading || !table ? (
@@ -101,26 +114,43 @@ interface ChartPanelProps extends Omit<PanelProps, "children"> {
     headline?: Headline;
     /** The rows the headline reads, when the chart draws only some of them. */
     headlineTable?: DataTable;
+    /**
+     * Puts the headline inside the chart's card, under its title, rather than
+     * above the card, so side-by-side cards stay level when only one has a headline.
+     */
+    headlineInside?: boolean;
+    /**
+     * Fixes the plot's own height, axes included, rather than filling the panel:
+     * the card grows to fit it and stretches to its grid row, with the plot at the top.
+     */
+    plotHeight?: number;
 }
 
-export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, ...panel }: ChartPanelProps) {
-    const { theme } = useThemeContext();
+export function ChartPanel({ spec, title, subtitle, capabilities, headline, headlineTable, headlineInside, plotHeight, ...panel }: ChartPanelProps) {
     const shown = headlineTable ?? panel.table ?? panel.result.table;
     const text = useMemo(() => (headline && shown ? headline(shown) : undefined), [headline, shown]);
+    // ChartFrame owns the visible header, so Vega needs its accessible name separately.
+    const namedSpec = useMemo(() => ({
+        ...spec,
+        description: "description" in spec && typeof spec.description === "string" && spec.description.trim() ? spec.description : title,
+    }) as VisualizationSpec, [spec, title]);
     return (
-        <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)}>
-            {(table) => (
-                <Headlined text={text}>
-                    <ChartFrame title={title} subtitle={subtitle} table={table}>
-                        {(visual) => <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} />}
-                    </ChartFrame>
-                </Headlined>
-            )}
+        <Panel {...panel} height={panel.height + (text ? HEADLINE_SPACE : 0)} fitContent={plotHeight !== undefined}>
+            {(table) =>
+                headlineInside ? (
+                    <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} headline={text} plotHeight={plotHeight} />
+                ) : (
+                    <Headlined text={text}>
+                        <ChartFrame title={title} subtitle={subtitle} table={table} spec={namedSpec} capabilities={capabilities} plotHeight={plotHeight} />
+                    </Headlined>
+                )
+            }
         </Panel>
     );
 }
 
 const STATUS_MS = 3000;
+const FILL = { height: "100%" };
 
 /**
  * Frames a chart with its title and an actions menu: copy the chart as a
@@ -130,17 +160,33 @@ function ChartFrame({
     title,
     subtitle,
     table,
-    children,
+    spec,
+    capabilities,
+    headline,
+    plotHeight,
 }: {
     title: string;
     subtitle: string;
     table: DataTable;
-    children: (visual: RefObject<VegaVisualHandle | null>) => ReactNode;
+    spec: VisualizationSpec;
+    capabilities: ChartPanelProps["capabilities"];
+    /** A headline shown inside the card, above the plot; left out of captured pictures. */
+    headline?: string;
+    plotHeight?: number;
 }) {
+    const { theme } = useThemeContext();
     const container = useRef<VisualContainerHandle>(null);
     const visual = useRef<VegaVisualHandle>(null);
     const [status, setStatus] = useState<string>();
+    const [emptyRender, setEmptyRender] = useState<{ table: DataTable; spec: VisualizationSpec }>();
+    const empty = emptyRender?.table === table && emptyRender.spec === spec;
     const dataTo = useDataTo();
+    const onEvent: NonNullable<ComponentProps<typeof VegaVisual>["onEvent"]> = (event) => {
+        if (event.detail.type === "error") setEmptyRender(undefined);
+        if (event.detail.type !== "render") return;
+        const view = visual.current?.view;
+        setEmptyRender(view && !hasChartMarks(view.scenegraph()) ? { table, spec } : undefined);
+    };
 
     useEffect(() => {
         if (!status) return;
@@ -194,7 +240,28 @@ function ChartFrame({
                 customActions={actions}
                 maxVisibleButtons={1}
             >
-                {children(visual)}
+                <div className="flex h-full min-h-0 flex-col gap-200">
+                    {headline && (
+                        <p className="text-[length:var(--text-300)] leading-300 text-foreground" data-headline="" {...{ [CAPTURE_EXCLUDE_ATTR]: "" }}>
+                            {headline}
+                        </p>
+                    )}
+                    <div className={cn("relative min-h-0", plotHeight === undefined ? "flex-1" : "shrink-0")} style={plotHeight === undefined ? undefined : { height: plotHeight }}>
+                        <div className={cn("h-full", empty && "invisible")} aria-hidden={empty || undefined}>
+                            {/* Inside a card the visual measures a zero-height wrapper and falls back to 200px; fill this box instead. */}
+                            <VegaVisual ref={visual} spec={spec} data={table} theme={theme} capabilities={capabilities} onEvent={onEvent} style={FILL} />
+                        </div>
+                        {empty && (
+                            <div className="absolute inset-0">
+                                <QueryEmpty
+                                    className="h-full min-h-0 rounded-none border-0"
+                                    title="No values to chart"
+                                    description="No drawable values are available for this selection. Missing values are unavailable, not zero."
+                                />
+                            </div>
+                        )}
+                    </div>
+                </div>
             </VisualContainer>
             <span
                 role="status"

@@ -6,7 +6,7 @@
 //-----------------------------------------------------------------------
 
 import { describe, expect, it } from "vitest";
-import { formatPeriod, readableDates } from "./format-period";
+import { formatPeriod, readableDates, readableDateTime } from "./format-period";
 
 describe("formatPeriod", () => {
     it("reads a model date as its month", () => {
@@ -31,5 +31,13 @@ describe("readableDates", () => {
     it("keeps undefined and plain text", () => {
         expect(readableDates(undefined)).toBeUndefined();
         expect(readableDates("1 Oct to 25 Oct")).toBe("1 Oct to 25 Oct");
+    });
+});
+describe("readableDateTime", () => {
+    it("reads a model timestamp as a date, keeping a time of day when there is one", () => {
+        expect(readableDateTime("2026-12-07T00:00:00.000")).toBe("7 Dec 2026");
+        expect(readableDateTime("2026-12-06T14:05:31.120")).toBe("6 Dec 2026 14:05");
+        expect(readableDateTime("Not reported")).toBe("Not reported");
+        expect(readableDateTime(undefined)).toBeUndefined();
     });
 });

@@ -26,7 +26,7 @@
           "type": "quantitative",
           "stack": "zero",
           "title": "Cost ($)",
-          "axis": { "format": ",~f", "formatType": "number" }
+          "axis": { "format": ",~f", "formatType": "number", "minExtent": 56 }
         },
         "color": {
           "field": "Billing",
@@ -86,7 +86,7 @@
           "field": "Value",
           "type": "quantitative",
           "title": "Cost ($)",
-          "axis": { "format": ",~f", "formatType": "number" }
+          "axis": { "format": ",~f", "formatType": "number", "minExtent": 56 }
         },
         "tooltip": [
           { "field": "Day", "type": "temporal", "title": "Day", "format": "%a %d %b %Y" },

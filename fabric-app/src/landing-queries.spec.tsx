@@ -243,6 +243,8 @@ const LANDING = [
 /** Nothing on the landing page waits on these. */
 const BACKGROUND = ["c01 load status", "c11 org columns"];
 const ORG_MENU = describeOrgAttribute(DEFAULT_ORG_ATTRIBUTE).label;
+/** The people filter before the org columns settle which column it filters. */
+const PENDING_ORG_MENU = "People";
 
 function renderApp() {
     render(
@@ -346,7 +348,7 @@ describe("The landing page's queries", () => {
         expect(lanes("c05 consumption org attributes")).toEqual([]);
         expect(lanes("c11 org columns")).toEqual(["low"]);
 
-        openMenu(ORG_MENU);
+        openMenu(PENDING_ORG_MENU);
         await tick(1000);
         expect(lanes("c06 org values")).toEqual(["normal"]);
         expect(lanes("c05 consumption org attributes")).toEqual(["normal"]);
@@ -365,13 +367,13 @@ describe("The landing page's queries", () => {
         await tick(5000);
         expect(sent).toContain("c11 org columns");
 
-        openMenu(ORG_MENU);
+        openMenu(PENDING_ORG_MENU);
         await tick(1000);
-        const panel = panelNamed(ORG_MENU);
+        const panel = panelNamed(PENDING_ORG_MENU);
         // The values of the column in use until then load beside the org columns, but aren't offered.
         expect(sent).toContain("c06 org values");
         expect(choices(panel)).toEqual([]);
-        expect(panel.textContent).toContain("Loading organizations");
+        expect(panel.textContent).toContain("Loading people");
 
         open("c11 org columns");
         await tick(1000);
@@ -391,8 +393,8 @@ describe("The landing page's queries", () => {
         const panel = panelNamed(ORG_MENU);
         expect(choices(panel)).toEqual(["Org A", "Org B"]);
 
-        openMenu("Group by");
-        const department = [...panelNamed("Group by").querySelectorAll("button")].find((button) => button.textContent === DEPARTMENT_MENU);
+        openMenu("Filter people by");
+        const department = [...panelNamed("Filter people by").querySelectorAll("button")].find((button) => button.textContent === DEPARTMENT_MENU);
         fireEvent.click(department!);
         await tick(1000);
         expect(sent).toContain("c06 department values");

@@ -27,6 +27,11 @@ interface FilterContextValue {
     /** Every org column worth grouping by; `Organization` alone until they load. */
     orgAttributes: readonly string[];
     /**
+     * Whether the org columns have loaded or failed, so `orgAttribute` is the
+     * column in use rather than the stand-in. Without a provider, always.
+     */
+    orgAttributesSettled?: boolean;
+    /**
      * Values of the org column in use. `undefined` until a filter menu first
      * opens, then while they load, and while the org columns, which settle
      * that column, load.

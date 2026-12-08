@@ -51,6 +51,7 @@ export function AzureBilledPanel({ lens, extra, compareReports = false }: AzureB
                     spec={source.vegaLiteSpec}
                     capabilities={NO_STACK_LABELS}
                     height={300}
+                    stretch
                     title={cost ? "Pay-as-you-go billed in Azure" : "Pay-as-you-go credits billed in Azure"}
                     headline={headline}
                     subtitle={subtitle}

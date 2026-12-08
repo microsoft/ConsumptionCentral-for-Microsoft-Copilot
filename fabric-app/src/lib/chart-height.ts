@@ -11,15 +11,17 @@ interface RowChartSizing {
     /** Header, legend and axes around the plot. */
     chrome?: number;
     min?: number;
+    /** Optional cap for dense category charts. */
+    max?: number;
 }
 
 /**
  * Height for a chart with one row per category, so a filter that narrows it
  * to one or two organizations shrinks the chart instead of stretching a
- * single bar across the whole frame.
+ * single bar across the whole frame. An optional maximum bounds dense results.
  */
-export function rowChartHeight(rows: number, { perRow = 44, chrome = 160, min = 200 }: RowChartSizing = {}): number {
-    return Math.max(min, Math.max(rows, 1) * perRow + chrome);
+export function rowChartHeight(rows: number, { perRow = 44, chrome = 160, min = 200, max = Infinity }: RowChartSizing = {}): number {
+    return Math.min(max, Math.max(min, Math.max(rows, 1) * perRow + chrome));
 }
 
 /**

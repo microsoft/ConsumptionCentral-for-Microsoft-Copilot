@@ -34,6 +34,9 @@ import { cn } from "@/lib/utils";
 import { FilterMenu } from "./filter-menu";
 import { SegmentedControl } from "./segmented-control";
 
+/** The people filter's name while the org columns load and settle which column it filters. */
+const PENDING_ORG_LABEL = "People";
+
 const LICENCE_OPTIONS: { id: Licence; label: string }[] = [
     { id: "all", label: "All" },
     { id: "licensed", label: "Licensed" },
@@ -52,6 +55,13 @@ function DateFilter() {
     const range = shownDateRange(filters.dateRange, options);
     const [from, setFrom] = useState(range?.from ?? first ?? "");
     const [to, setTo] = useState(range?.to ?? last ?? "");
+    const inputRangeKey = [range?.from, range?.to, first, last].join("|");
+    const [draftRangeKey, setDraftRangeKey] = useState(inputRangeKey);
+    if (draftRangeKey !== inputRangeKey) {
+        setDraftRangeKey(inputRangeKey);
+        setFrom(range?.from ?? first ?? "");
+        setTo(range?.to ?? last ?? "");
+    }
     // The tenant default before the options say whether the tenant is large.
     const undecided = tenantDefault && !range && options?.largeTenant !== false;
     const summary = undecided
@@ -62,12 +72,15 @@ function DateFilter() {
             ? `${tenantDefault ? `${DATE_PRESET_LABELS[range.preset]} · ` : ""}${formatDateRange(range.from, range.to)}`
             : DATE_PRESET_LABELS[range.preset];
     const presets = first && last ? availablePresets(first, last) : [];
-    const customValid = Boolean(from && to && from <= to);
+    const customValid = Boolean(from && to && from <= to && (!first || from >= first) && (!last || to <= last));
     const allDates = !range && !undecided;
 
     return (
-        <div className="flex items-center gap-200">
-            <FilterMenu label={filterLabel("dateRange", "")} summary={summary} active={Boolean(range)}>
+        <div className="flex flex-wrap items-center gap-200">
+            <FilterMenu label={filterLabel("dateRange", "")} summary={summary} active={Boolean(range)} onOpen={() => {
+                setFrom(range?.from ?? first ?? "");
+                setTo(range?.to ?? last ?? "");
+            }}>
                 {(close) => (
                     <div className="flex flex-col gap-300">
                         <div className="flex flex-col gap-100">
@@ -129,7 +142,7 @@ function DateFilter() {
                                         min={first}
                                         max={last}
                                         onChange={(event) => setFrom(event.target.value)}
-                                        className="h-[32px] rounded-md border border-input bg-card px-200 text-[length:var(--text-300)] text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                                        className="h-[32px] min-w-0 w-full rounded-md border border-input bg-card px-200 text-[length:var(--text-300)] text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                                     />
                                 </label>
                                 <label htmlFor={toId} className="flex flex-col gap-100 text-[length:var(--text-200)] leading-200 text-muted-foreground">
@@ -141,7 +154,7 @@ function DateFilter() {
                                         min={first}
                                         max={last}
                                         onChange={(event) => setTo(event.target.value)}
-                                        className="h-[32px] rounded-md border border-input bg-card px-200 text-[length:var(--text-300)] text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                                        className="h-[32px] min-w-0 w-full rounded-md border border-input bg-card px-200 text-[length:var(--text-300)] text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                                     />
                                 </label>
                             </div>
@@ -274,21 +287,20 @@ function MultiSelectFilter({ filterKey, label, allLabel, noun, choices, choicesO
 }
 
 /**
- * Picks which column of the customer's org data the breakdowns group by —
- * department, function, location, whatever their export carried — and so
- * which values the filter beside it offers.
+ * Picks the org column whose values filter people, independently of any
+ * page-local chart breakdown.
  */
 function GroupByFilter() {
     const { filters, setFilters, orgAttributes, orgAttribute, requestFilterChoices } = useFilterContext();
 
     return (
-        <FilterMenu label="Group by" summary={orgAttribute.label} active={false} onOpen={requestFilterChoices}>
+        <FilterMenu label="Filter people by" summary={orgAttribute.label} active={false} onOpen={requestFilterChoices}>
             {(close) => (
                 <div className="flex flex-col gap-200">
                     <p className="px-200 text-[length:var(--text-200)] leading-200 text-muted-foreground">
-                        Charts and tables that break down by team use this column from your org data.
+                        Choose the people-filter column, then select its values beside this control. This does not change a page's Breakdown by selection.
                     </p>
-                    <ul className="flex flex-col gap-100" aria-label="Group by">
+                    <ul className="flex flex-col gap-100" aria-label="Filter people by">
                         {orgAttributes.map((column) => {
                             const selected = column === filters.orgAttribute;
                             return (
@@ -342,7 +354,7 @@ function LabelledSegment<T extends string>({ label, options, value, onChange }: 
  * apply here is called out rather than silently dropped.
  */
 export function FilterBar({ destinationLabel }: { destinationLabel: string }) {
-    const { filters, setFilters, options, optionsError, applicable, orgAttribute, orgAttributes, orgValues } =
+    const { filters, setFilters, options, optionsError, applicable, orgAttribute, orgAttributes, orgAttributesSettled = true, orgValues } =
         useFilterContext();
     const refreshing = useIsRefreshing();
 
@@ -427,14 +439,15 @@ export function FilterBar({ destinationLabel }: { destinationLabel: string }) {
             className="flex flex-wrap items-center gap-x-400 gap-y-200 py-300"
         >
             {has("dateRange") && <DateFilter />}
-            {has("organizations") && orgAttributes.length > 1 && <GroupByFilter />}
+            {has("organizations") && orgAttributesSettled && orgAttributes.length > 1 && <GroupByFilter />}
             {has("organizations") && (
                 // Not keyed by the column: once the org columns load, they may change it while its menu is open.
                 <MultiSelectFilter
                     filterKey="organizations"
-                    label={orgAttribute.label}
-                    allLabel={`All ${orgAttribute.plural}`}
-                    noun={orgAttribute.plural}
+                    // Until the org columns settle, the column in use is only a stand-in, so it isn't named yet.
+                    label={orgAttributesSettled ? orgAttribute.label : PENDING_ORG_LABEL}
+                    allLabel={orgAttributesSettled ? `All ${orgAttribute.plural}` : "All people"}
+                    noun={orgAttributesSettled ? orgAttribute.plural : "people"}
                     choices={orgValues}
                     choicesOf={orgAttribute.column}
                 />
