@@ -42,6 +42,30 @@ test('API-only acceptance requires every overlapping Graph view and derived comp
   assert.equal(JSON.parse([...lake.files.values()][0]).ready, true);
 });
 
+test('API-only deploy-app and update go on to the app once the data check passes, and stop when it fails', async () => {
+  const ready = { '[costManagement]': 23, ...Object.fromEntries(API_DETAIL_CHECKS.map((c) => [`[${c.source}]`, 4])) };
+  const noApp = { ...realSources(), manifest: { ...realSources().manifest, fabricApp: { path: 'no-such-app' } } };
+  const apiOnly = () => {
+    const t = setup({ sources: apiOnlyDataSources() });
+    t.config.apiOnly = true;
+    t.config.tenantId = 'tenant-1';
+    t.ctx.sources = noApp;
+    return t;
+  };
+
+  const deploy = apiOnly();
+  deploy.pbi.answers.push(answer(ready));
+  await assert.rejects(runCommand(deploy.ctx, 'deploy-app', { wait: true }), /deployment script is missing/);
+
+  const update = apiOnly();
+  update.pbi.answers.push(answer({ '[CalendarDays]': 90 }), answer(ready));
+  await assert.rejects(finishUpdate(update.ctx), /deployment script is missing/);
+
+  const missing = apiOnly();
+  missing.pbi.answers.push(answer({ '[costManagement]': 23 }));
+  assert.equal(await runCommand(missing.ctx, 'deploy-app', { wait: true }), false);
+});
+
 test('API-only acceptance records missing user/week facts instead of treating absent usage as zero', async () => {
   const lake = fakeLake();
   const t = setup({ sources: apiOnlyDataSources(), oneLake: lake });
