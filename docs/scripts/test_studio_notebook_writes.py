@@ -1104,6 +1104,14 @@ class Reader:
         rows = [tuple(v if v != "" else None for v in r) + (None,) * (len(header) - len(r)) for r in body]
         return Frame(self.spark, [Field(h, STRING) for h in header], rows)
 
+    def text(self, path, wholetext=False):
+        # notebookutils.fs.head isn't faked: on Fabric it can return only part of a large file.
+        if self.options or not wholetext:
+            raise not_modelled("text() other than one whole file")
+        if path not in self.spark.files:
+            raise AnalysisError(f"[PATH_NOT_FOUND] {path}")
+        return Frame(self.spark, [Field("value", STRING)], [(self.spark.files[path],)])
+
 
 class FakeSpark:
     def __init__(self):
@@ -1159,8 +1167,6 @@ class FakeSpark:
             entries.append(entry)
         return sorted(entries, key=lambda e: e.name)
 
-    def head(self, path, max_bytes):
-        return self.files[path].encode("utf-8")[:max_bytes].decode("utf-8")
 
 
 class FakeDeltaTable:
@@ -1628,7 +1634,7 @@ def run(spark, version, day, read_api=True, fail_at=None, at=time(6), settings=N
     spark.writes, spark.output, spark.history = [], [], []
     scope = {"__builtins__": BUILTINS, "__name__": "__main__", "spark": spark,
              "notebookutils": SimpleNamespace(fs=SimpleNamespace(
-                 ls=spark.ls, head=spark.head,
+                 ls=spark.ls,
                  exists=lambda path: path in spark.files or any(p.startswith(path.rstrip("/") + "/") for p in spark.files))),
              "print": lambda *args, **kwargs: spark.output.append(" ".join(map(str, args)))}
     cells = dict(CODE["new" if version == "new" else "old"])
@@ -3429,6 +3435,15 @@ class PreviewReports(unittest.TestCase):
         self.assertEqual({(r["billing_plan_id"], r["prepaid_consumed"], r["payg_consumed"], r["entitled_quantity"])
                           for r in tenant},
                          {("entitlement-a", 40.0, 0.0, 200.0), ("policy-a", 0.0, 10.0, None)})
+
+    def test_reads_a_package_larger_than_one_buffered_read(self):
+        day = self.DAY - timedelta(2)
+        rows = [self.feature(day, billed=1.0, scenario=f"Scenario {i:05d}") for i in range(4000)]
+        name = self.package(rows, [self.billing(day)], feature_payload=csv_text(self.FEATURE_HEADER, rows))
+        self.assertGreater(len(self.spark.files[f"{LANDING_DIR}/{name}"]), 512 * 1024)
+        self.preview()
+        daily = rows_of(self.spark, AGENT_DAILY, usage_date=day, agent_id=HELP_DESK.id)
+        self.assertEqual([r["billed_credit"] for r in daily], [4000.0])
 
     def test_preview_retains_product_and_resource_type_without_guessing_an_allowlist(self):
         day = self.DAY - timedelta(2)
