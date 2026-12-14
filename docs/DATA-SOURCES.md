@@ -55,6 +55,7 @@ calendar funding months, preserves older history, and replaces the balance snaps
 | `CopilotCostBalance.csv` | `copilot_cost_balance` | Copilot Credit Balance | Snapshot × billing method |
 | `CopilotCostUserServiceDaily.csv` | `copilot_cost_user_service_daily` | Copilot Credit User Service | Day × user × service |
 | — (Fabric only) | `copilot_cost_policy` | SpendingPolicy (after Viva's policy file) | Snapshot × spending policy |
+| — (Fabric only) | `cowork_policy_members` | The Cowork seat roster's policy (when Viva gives none) | Snapshot × user × Cowork policy |
 
 The Fabric notebook also reads the spending policies and each policy's service settings into
 `copilot_cost_policy`, replaced whole each run (the same contract as DataHub's table).
@@ -64,6 +65,18 @@ names the permission, and leaves the table as it was; other failures stop the ru
 In the installer's semantic model, `SpendingPolicy` and the seat roster's `VivaPolicyLookup` read
 Viva's `viva_spending_policy` first and then `copilot_cost_policy`; where both list a policy,
 Viva's row wins. The Local CSV collector doesn't write policies.
+
+The notebook also writes `cowork_policy_members`: who each enabled Cowork policy covers, as
+DataHub reads it, replaced whole each run. Full membership also needs `GroupMember.Read.All` and
+`User.Read.All` (the assigned groups themselves are read as `assignedGroups/$ref`, which
+`CopilotCostManagement.Read.All` covers); the installer doesn't request them. To add them, open the
+app registration in Entra, choose **API permissions** > **Add a permission** > **Microsoft Graph** >
+**Application permissions**, add both, then **Grant admin consent**. Without them, each user with
+Cowork credits gets the policy their Cowork balance names, which `CopilotCostManagement.Read.All`
+covers, and `member_count` stays empty because those users aren't the full membership. In the model, a Graph-backed Cowork
+week with no Viva policy takes the user's primary policy from this table, so the Cowork seat roster
+gets the policy's per-user limit and the Cowork Optimization limit cards fill from API data. A
+policy with only a plan limit has no per-user limit, so its users' allowance stays empty.
 
 Per-user rows come from the daily user usage report, then one usage-detail request per active
 user-day to split credits by service. `--user-details` (Local CSV) or `USER_DETAIL_LIMIT`

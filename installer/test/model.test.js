@@ -82,6 +82,26 @@ test('Spending policies read Viva first, then the Graph policy snapshot, in both
   assert.throws(() => buildModel(drifted, settings), /VivaPolicyLookup no longer reads viva_spending_policy/);
 });
 
+test('Graph Cowork weeks without a Viva policy take the user\'s primary policy from cowork_policy_members', () => {
+  const metrics = (/** @type {any} */ model) => [model.expressions.find((/** @type {any} */ e) => e.name === 'VivaCreditMetrics').expression].flat().join('\n');
+  const model = buildModel(template, settings).model;
+  const text = metrics(model);
+  assert.equal(text.split('GetTable("cowork_policy_members")').length, 2);
+  assert.match(text, /each \[is_primary\] = true and \[is_current\] <> false/, 'one primary, current policy per user');
+  assert.ok(text.indexOf('PolicyMembers =') < text.indexOf('Records = if LastWeek'), 'read once, before the weekly rows');
+  assert.match(text, /SpendingPolicyId =\n\s+if Fold\(Record\.FieldOrDefault\(Base, "SpendingPolicyId", null\)\) <> null then Base\[SpendingPolicyId\]\n\s+else if Fold\(w\[ServiceId\]\) = "cowork" then Record\.FieldOrDefault\(PolicyMembers, w\[__User\], null\)\n\s+else null/,
+    'Viva\'s policy wins; only Cowork weeks take the API policy');
+  const original = metrics(template.model);
+  assert.equal(text.replace(/\n[^\n]*PolicyMembers =[\s\S]*?Record\.FromList\(ByUser\[__Policy\], ByUser\[__User\]\),/, '')
+    .replace(/,\n\s+SpendingPolicyId =\n[^\n]*\n[^\n]*\n\s+else null/, '')
+    .replace(/\n\s+\/\/ A Cowork week from the Graph API[^\n]*\n[^\n]*/, ''), original, 'nothing else changes');
+  assert.equal(metrics(buildModel({ compatibilityLevel: template.compatibilityLevel, model }, settings).model), text, 'applying it twice changes nothing');
+
+  const drifted = structuredClone(template);
+  /** @type {any} */ (drifted.model.expressions?.find((e) => e.name === 'VivaCreditMetrics')).expression = 'let\n\tResult = null\nin\n\tResult';
+  assert.throws(() => buildModel(drifted, settings), /VivaCreditMetrics no longer reads the Graph Cowork weeks/);
+});
+
 test('API-only empty states say why a source has no rows, and change nothing else', () => {
   const measures = (/** @type {any} */ model) => Object.fromEntries(model.tables.flatMap((/** @type {any} */ t) =>
     (t.measures ?? []).map((/** @type {any} */ m) => [`${t.name}[${m.name}]`, [m.expression].flat().join('\n')])));

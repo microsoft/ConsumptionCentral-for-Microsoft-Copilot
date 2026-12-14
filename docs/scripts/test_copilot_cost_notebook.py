@@ -14,6 +14,8 @@ POLICY = {"spending_policy_id": "p1", "name": "Pilot teams monthly cap", "plan_l
           "user_limit": 500.0, "included_services": "Cowork", "audience_type": "selectedGroups",
           "status": "enabled", "billing_methods": "prepaidCredits,payAsYouGo", "cowork_enabled": True,
           "workiq_enabled": False, "member_count": None}
+MEMBER_COLUMNS = ["user_id", "user_principal_name", "spending_policy_id", "group_id", "source",
+                  "is_primary", "first_seen_date", "last_seen_date", "is_current"]
 
 
 class Frame:
@@ -76,7 +78,7 @@ class NotebookTests(unittest.TestCase):
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), "notebook", "exec")
 
-    def context(self, spark, collector, policies=None):
+    def context(self, spark, collector, policies=None, members=None):
         item = SimpleNamespace
         return {
             "TENANT_ID": "00000000-0000-0000-0000-000000000001",
@@ -91,6 +93,8 @@ class NotebookTests(unittest.TestCase):
             "collect": collector, "CollectionError": RuntimeError, "spark": spark,
             "spending_policies": policies or (lambda _client: []),
             "POLICY_TABLE": "copilot_cost_policy", "POLICY_COLUMNS": POLICY_COLUMNS,
+            "policy_members": members or (lambda _client, _policies, _usage, _today: []),
+            "MEMBERS_TABLE": "cowork_policy_members", "MEMBER_COLUMNS": MEMBER_COLUMNS,
             "DateType": lambda: "date", "DoubleType": lambda: "double", "LongType": lambda: "bigint",
             "StringType": lambda: "string", "BooleanType": lambda: "boolean",
             "TimestampType": lambda: "timestamp", "StructField": lambda name, kind, _: (name, kind),
@@ -189,6 +193,33 @@ class NotebookTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
             exec(generated.RUN, self.context(spark, self.datasets, failing))
         self.assertEqual(spark.writes, [])
+
+    def test_policy_members_replace_their_snapshot_and_a_refused_read_keeps_it(self):
+        spark = Spark()
+        today = datetime.now(timezone.utc).date()
+        seen = []
+
+        def members(_client, policies, usage, day):
+            seen.append((policies, [row["UserId"] for row in usage], day))
+            return [{"user_id": "user", "user_principal_name": None, "spending_policy_id": "p1",
+                     "group_id": None, "source": "balance", "is_primary": True, "first_seen_date": day,
+                     "last_seen_date": day, "is_current": True}]
+
+        exec(generated.RUN, self.context(spark, self.datasets, lambda _client: [POLICY], members))
+        self.assertEqual(seen, [([POLICY], ["user", "other"], today)])
+        table = spark.table("cowork_policy_members")
+        rows = table.rows
+        self.assertEqual([row[:9] for row in rows], [("user", None, "p1", None, "balance", True, today, today, True)])
+        self.assertEqual([name for name, _ in table.dtypes], MEMBER_COLUMNS + ["_loaded_at"])
+
+        spark.writes.clear()
+        exec(generated.RUN, self.context(spark, self.datasets, members=lambda *_: None))
+        self.assertNotIn("cowork_policy_members", spark.writes)
+        self.assertEqual(spark.table("cowork_policy_members").rows, rows)
+
+        fresh = Spark()
+        exec(generated.RUN, self.context(fresh, self.datasets, members=lambda *_: None))
+        self.assertEqual(fresh.table("cowork_policy_members").rows, [], "a first run still creates it, empty")
 
 
 if __name__ == "__main__":

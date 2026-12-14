@@ -95,8 +95,9 @@ optional `User.Read.All` adds user principal names to per-user rows. The
 notebook's execution identity, including its pipeline connection, needs permission to read that
 secret and write to the Lakehouse. Run the notebook before any dependent model refresh and stop
 refresh if it fails. It writes `copilot_cost_service_daily`, `copilot_cost_funding_monthly`,
-`copilot_cost_balance`, `copilot_cost_user_service_daily` and `copilot_cost_policy` (spending
-policies, replaced whole; left as they were when Graph refuses the policy reads). `USER_DETAIL_LIMIT` caps the
+`copilot_cost_balance`, `copilot_cost_user_service_daily`, `copilot_cost_policy` (spending
+policies, replaced whole; left as they were when Graph refuses the policy reads) and
+`cowork_policy_members` (who each Cowork policy covers, replaced whole). `USER_DETAIL_LIMIT` caps the
 per-user service detail requests per run (default 5,000). The per-user table feeds the Cowork
 and Work IQ pages from its first completed week, so the Viva Insights source becomes optional
 ([how the two combine](../docs/DATA-SOURCES.md#graph-copilot-credit-aggregates-beta)). The

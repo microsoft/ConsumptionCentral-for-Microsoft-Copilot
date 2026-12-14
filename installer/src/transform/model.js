@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { explainApiEmptyStates } from './api-empty-states.js';
 import { addCopilotPaygSpend, fixStudioPaygAttribution } from './payg.js';
-import { useApiSpendingPolicies } from './spending-policy.js';
+import { useApiPolicyMembers, useApiSpendingPolicies } from './spending-policy.js';
 import { addStudioSnapshot } from './studio-snapshot.js';
 import { useStudioReportDaily } from './studio-daily.js';
 import { readZipEntry } from './zip.js';
@@ -159,6 +159,7 @@ export function buildModel(template, settings) {
   fixStudioPaygAttribution(model);
   addStudioSnapshot(model);
   useApiSpendingPolicies(model);
+  useApiPolicyMembers(model);
   if (settings.studioReports) useStudioReportDaily(model);
   if (settings.apiOnly) explainApiEmptyStates(model, settings.apiOnly);
   return { compatibilityLevel: template.compatibilityLevel, model };
