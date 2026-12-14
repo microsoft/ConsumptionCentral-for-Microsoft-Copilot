@@ -62,6 +62,7 @@ start = end - timedelta(days=DAYS)
 client = GraphClient(token)
 datasets = collect(client, start, end, now.isoformat(), USER_DETAIL_LIMIT)
 policies = spending_policies(client)
+members = policy_members(client, policies, datasets[USER_FILE][1], end)
 del token, client
 
 def schema(fields):
@@ -87,6 +88,11 @@ policy_schema = schema([("spending_policy_id", StringType()), ("name", StringTyp
                         ("cowork_enabled", BooleanType()), ("workiq_enabled", BooleanType()),
                         ("member_count", LongType()), ("snapshot_at", TimestampType()),
                         ("_loaded_at", TimestampType())])
+member_schema = schema([("user_id", StringType()), ("user_principal_name", StringType()),
+                        ("spending_policy_id", StringType()), ("group_id", StringType()),
+                        ("source", StringType()), ("is_primary", BooleanType()),
+                        ("first_seen_date", DateType()), ("last_seen_date", DateType()),
+                        ("is_current", BooleanType()), ("_loaded_at", TimestampType())])
 
 def number(value):
     return None if value == "" else float(value)
@@ -113,6 +119,11 @@ if policies is not None or not spark.catalog.tableExists(POLICY_TABLE):
     loaded = now.replace(tzinfo=None)
     policy_rows = [tuple(r[name] for name in POLICY_COLUMNS) + (loaded, loaded) for r in policies or []]
     writes.append((POLICY_TABLE, spark.createDataFrame(policy_rows, policy_schema), None, None))
+# Cowork policy members are a snapshot too, with the same rule.
+if members is not None or not spark.catalog.tableExists(MEMBERS_TABLE):
+    loaded = now.replace(tzinfo=None)
+    member_rows = [tuple(r[name] for name in MEMBER_COLUMNS) + (loaded,) for r in members or []]
+    writes.append((MEMBERS_TABLE, spark.createDataFrame(member_rows, member_schema), None, None))
 
 # Check every existing table before the first write. Each table write is atomic, but the
 # tables are not one transaction. If a write fails, stop refresh and rerun the notebook.
@@ -137,6 +148,8 @@ for table, frame, column, cut in writes:
 print("Service, funding, balance and user usage are separate credit views; do not add them together.")
 if policies is None:
     print(f"{POLICY_TABLE} was left as it was.")
+if members is None:
+    print(f"{MEMBERS_TABLE} was left as it was.")
 '''
 
 

@@ -12,7 +12,9 @@ the "unattributed" service. User principal names need User.Read.All; without
 it the Entra object ID is kept.
 
 spending_policies() reads spending policies and their service settings for the
-Fabric notebook's copilot_cost_policy table; this script doesn't write them.
+Fabric notebook's copilot_cost_policy table, and policy_members() reads who each
+enabled Cowork policy covers for its cowork_policy_members table; this script
+doesn't write them.
 """
 
 import argparse
@@ -45,7 +47,8 @@ USER_HEADERS = ["Date", "UserId", "UserPrincipalName", "ServiceId", "ConsumedQua
                 "SessionCount", "Unit"]
 UNATTRIBUTED = "unattributed"
 USER_DETAILS = 5000
-GRAPH_PATHS = ("/beta/copilot/costManagement/", "/v1.0/users/")
+GRAPH_PATHS = ("/beta/copilot/costManagement/", "/v1.0/users/", "/v1.0/groups/")
+GRAPH_LISTS = ("/v1.0/users",)
 
 
 class GraphStatusError(CollectionError):
@@ -57,7 +60,7 @@ class GraphStatusError(CollectionError):
 def graph_url(url):
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or parsed.netloc.lower() != "graph.microsoft.com"
-            or not parsed.path.startswith(GRAPH_PATHS)
+            or not (parsed.path.startswith(GRAPH_PATHS) or parsed.path in GRAPH_LISTS)
             or parsed.fragment or "\\" in url or any(ord(c) <= 32 for c in url)):
         raise CollectionError("Invalid Graph request or continuation URL")
     return url
@@ -307,7 +310,8 @@ def collect(client, start, end, as_of, user_details=USER_DETAILS):
 
 
 POLICY_TABLE = "copilot_cost_policy"
-# The same columns as DataHub's copilot_cost_policy. member_count stays empty: membership isn't read here.
+# The same columns as DataHub's copilot_cost_policy. policy_members() sets member_count when it can
+# read policy membership; otherwise it stays empty.
 POLICY_COLUMNS = ["spending_policy_id", "name", "plan_limit", "user_limit", "included_services",
                   "audience_type", "status", "billing_methods", "cowork_enabled", "workiq_enabled",
                   "member_count"]
@@ -385,6 +389,174 @@ def spending_policies(client):
             "cowork_enabled": states.get("cowork") == "enabled",
             "workiq_enabled": states.get("workIQ") == "enabled", "member_count": None,
         })
+    return rows
+
+
+MEMBERS_TABLE = "cowork_policy_members"
+# DataHub's cowork_policy_members columns. "api" rows come from policy membership; "balance" rows from
+# the Cowork policy Graph reports for a user with Cowork credits that membership didn't cover.
+MEMBER_COLUMNS = ["user_id", "user_principal_name", "spending_policy_id", "group_id", "source",
+                  "is_primary", "first_seen_date", "last_seen_date", "is_current"]
+MEMBER_PERMISSIONS = {"assigned groups": "CopilotCostManagement-Assignment.Read.All",
+                      "group members": "GroupMember.Read.All", "users": "User.Read.All"}
+BALANCE_PERMISSION = "CopilotCostManagement-UserData.Read.All or CopilotCostManagement.Read.All"
+BALANCE_LOOKUPS = 5000
+
+
+def member_users(client, url, keep):
+    """{user ID (lower case): UPN (lower case) or None} for the users in a Graph collection that keep() accepts."""
+    users = {}
+    for item in client.list(url):
+        if not isinstance(item, dict):
+            raise CollectionError("Invalid Graph member record")
+        user = optional_text(item.get("id"))
+        if user is not None and keep(item):
+            name = optional_text(item.get("userPrincipalName"))
+            users[user.lower()] = name.lower() if name else None
+    return users
+
+
+def cowork_memberships(client, policies):
+    """{policy id: {user ID: (group ID or None, UPN or None)}} for each enabled Cowork policy, as DataHub reads it.
+
+    Selected-groups policies: their assigned groups' users, nested groups included and disabled accounts
+    skipped. All-users policies: every enabled member (not guest) user. None when Graph refuses a read
+    (HTTP 403); a group that no longer exists (HTTP 404) is skipped.
+    """
+    members, groups, everyone, step = {}, {}, None, "assigned groups"
+    try:
+        for row in policies:
+            if row["status"] != "enabled" or not row["cowork_enabled"]:
+                continue
+            policy = row["spending_policy_id"]
+            if row["audience_type"] == "allUsers":
+                step = "users"
+                if everyone is None:
+                    everyone = member_users(
+                        client, GRAPH + "/v1.0/users?" + urlencode(
+                            {"$select": "id,userPrincipalName,accountEnabled,userType", "$top": 999}),
+                        lambda item: item.get("accountEnabled") is True and item.get("userType") == "Member")
+                members[policy] = {user: (None, name) for user, name in everyone.items()}
+            elif row["audience_type"] == "selectedGroups":
+                step = "assigned groups"
+                assigned = set()
+                for item in client.list(ROOT + "/spendingPolicies/" + quote(policy, safe="")
+                                        + "/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups"):
+                    group = optional_text(item.get("id")) if isinstance(item, dict) else None
+                    if group is None:
+                        raise CollectionError("Invalid Graph assigned group record")
+                    assigned.add(group.lower())
+                found = {}
+                step = "group members"
+                for group in sorted(assigned):
+                    if group not in groups:
+                        try:
+                            groups[group] = member_users(
+                                client, GRAPH + "/v1.0/groups/" + quote(group, safe="") + "/transitiveMembers?"
+                                + urlencode({"$select": "id,userPrincipalName,accountEnabled", "$top": 999}),
+                                lambda item: item.get("@odata.type", "#microsoft.graph.user") == "#microsoft.graph.user"
+                                and item.get("accountEnabled") is not False)
+                        except GraphStatusError as exc:
+                            if exc.code != 404:
+                                raise
+                            print(f"Group {group} assigned to spending policy {policy} wasn't found; it's skipped.")
+                            groups[group] = {}
+                    for user, name in groups[group].items():
+                        found.setdefault(user, (group, name))
+                members[policy] = found
+            else:
+                print(f"Spending policy {policy}: audience {row['audience_type']} isn't known; its members aren't read.")
+    except GraphStatusError as exc:
+        if exc.code != 403:
+            raise
+        print(f"Spending policy members were not read: {exc} reading {step} (needs {MEMBER_PERMISSIONS[step]}); "
+              "users with Cowork credits get their policy from their Cowork balance instead.")
+        return None
+    return members
+
+
+def cowork_balance_policy(client, user):
+    """The spending policy Graph says governs this user's Cowork usage, or None."""
+    url = (ROOT + "/userBalances/" + quote(user, safe="") + "/serviceBalances?"
+           + urlencode({"$filter": "serviceId eq 'cowork'"}))
+    for item in client.list(url):
+        if isinstance(item, dict) and item.get("serviceId") == "cowork":
+            policy = optional_text(item.get("spendingPolicyId"))
+            if policy:
+                return policy
+    return None
+
+
+def policy_members(client, policies, usage, today, limit=BALANCE_LOOKUPS):
+    """cowork_policy_members rows, or None to leave the table as it is.
+
+    Every enabled Cowork policy's members come from cowork_memberships(). A user in more than one of
+    them, and a user with Cowork credits in usage (collect()'s user rows) whom membership didn't
+    cover, are looked up in their Cowork balance, up to limit users. Exactly one row per user is
+    primary: the balance's policy, else the only policy, else a selected-groups policy before an
+    all-users one. Sets each policy row's member_count when membership was read. The rows are the
+    current snapshot: first_seen_date and last_seen_date are today.
+    """
+    if policies is None:
+        return None
+    cowork = {row["spending_policy_id"].lower(): row for row in policies
+              if row["status"] == "enabled" and row["cowork_enabled"]}
+    membership = cowork_memberships(client, policies)
+    for row in policies:
+        found = (membership or {}).get(row["spending_policy_id"])
+        row["member_count"] = None if found is None else len(found)
+    active = {}
+    for row in usage:
+        if str(row["ServiceId"]).lower() == "cowork" and row["ConsumedQuantity"]:
+            name = (row["UserPrincipalName"] or "").lower() or None
+            active[row["UserId"].lower()] = active.get(row["UserId"].lower()) or name
+    in_cowork = {}
+    for policy, users in (membership or {}).items():
+        for user in users:
+            in_cowork.setdefault(user, []).append(policy)
+    several = [user for user, found in in_cowork.items() if len(found) > 1]
+    uncovered = [user for user in active if user not in in_cowork]
+    lookup = sorted(several, key=lambda user: (user not in active, user)) + sorted(uncovered)
+    balances, refused = {}, False
+    for user in lookup[:limit]:
+        try:
+            policy = cowork_balance_policy(client, user)
+        except GraphStatusError as exc:
+            if exc.code == 404:
+                continue
+            if exc.code != 403:
+                raise
+            print(f"Cowork balances were not read: {exc} (needs {BALANCE_PERMISSION}).")
+            refused = True
+            break
+        if policy:
+            balances[user] = policy
+    if len(lookup) > limit:
+        print(f"{len(lookup) - limit} user(s) weren't looked up in their Cowork balance (limit {limit}).")
+    if membership is None and refused:
+        print(f"{MEMBERS_TABLE} is left as it is.")
+        return None
+
+    def preferred(found):
+        return min(found, key=lambda policy: (cowork[policy.lower()]["audience_type"] != "selectedGroups",
+                                              policy.lower()))
+
+    rows = []
+    for user, found in sorted(in_cowork.items()):
+        balance = (balances.get(user) or "").lower()
+        primary = next((policy for policy in found if policy.lower() == balance), None) or preferred(found)
+        for policy in sorted(found):
+            group, name = membership[policy][user]
+            rows.append({"user_id": user, "user_principal_name": name or active.get(user),
+                         "spending_policy_id": policy, "group_id": group, "source": "api",
+                         "is_primary": policy == primary, "first_seen_date": today, "last_seen_date": today,
+                         "is_current": True})
+    for user in sorted(uncovered):
+        if user in balances:
+            rows.append({"user_id": user, "user_principal_name": active[user],
+                         "spending_policy_id": balances[user], "group_id": None, "source": "balance",
+                         "is_primary": True, "first_seen_date": today, "last_seen_date": today,
+                         "is_current": True})
     return rows
 
 

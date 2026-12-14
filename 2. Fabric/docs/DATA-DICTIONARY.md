@@ -595,8 +595,33 @@ rows. The installer's model reads it into **SpendingPolicy** (and `VivaPolicyLoo
 | `billing_methods` | string | e.g. `prepaidCredits,payAsYouGo` |
 | `cowork_enabled` | boolean | The `cowork` service setting is `enabled` |
 | `workiq_enabled` | boolean | The `workIQ` service setting is `enabled` |
-| `member_count` | long | Always null here: policy membership isn't read |
+| `member_count` | long | Members `cowork_policy_members` read for the policy; null when membership wasn't read |
 | `snapshot_at` | timestamp | UTC run time |
+| `_loaded_at` | timestamp | UTC run time |
+
+### `cowork_policy_members`
+
+**One row per user and enabled Cowork spending policy**, replaced whole each run; the columns match
+DataHub's `cowork_policy_members`. Membership (`source` = `api`) comes from each selected-groups
+policy's `assignedGroups` and their transitive user members, or every enabled member user for an
+all-users policy. It needs `CopilotCostManagement-Assignment.Read.All`, `GroupMember.Read.All` and
+`User.Read.All`, which the installer doesn't request. Without them, or for a user with Cowork credits
+whom membership didn't cover, the user's Cowork balance names their policy (`source` = `balance`);
+`CopilotCostManagement.Read.All` covers that read. When Graph refuses both, the table keeps its rows.
+The installer's model gives a Graph-backed Cowork week with no Viva policy the user's primary policy,
+so the seat roster gets that policy's per-user limit; Viva's policy, where present, wins.
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | string | Entra object ID, lower case; joins `copilot_cost_user_service_daily.UserId` |
+| `user_principal_name` | string | Lower case; null when Graph didn't return it |
+| `spending_policy_id` | string | **Join key** to `copilot_cost_policy.spending_policy_id` |
+| `group_id` | string | The assigned group the user came through; null for all-users and balance rows |
+| `source` | string | `api` (membership) or `balance` (the user's Cowork balance) |
+| `is_primary` | boolean | One per user: the policy their Cowork balance names, else their only policy, else a selected-groups policy before an all-users one |
+| `first_seen_date` | date | UTC run date |
+| `last_seen_date` | date | UTC run date |
+| `is_current` | boolean | Always true: the table is the current snapshot |
 | `_loaded_at` | timestamp | UTC run time |
 
 ---
@@ -611,6 +636,7 @@ org_attributes ──────┬── user_principal_name ──── viva
                      └── user_principal_name ──── studio_user.user_email
 
 viva_credits_weekly ── spending_policy_id ─────── viva_spending_policy, then copilot_cost_policy
+copilot_cost_user_service_daily.UserId ── user_id ── cowork_policy_members ── spending_policy_id ── copilot_cost_policy
 viva_credits_weekly ── entra_id ───────────────── copilot_cost_user_service_daily.UserId
 
 studio_tenant_daily ── environment_id ─────────── studio_agent.environment_id
