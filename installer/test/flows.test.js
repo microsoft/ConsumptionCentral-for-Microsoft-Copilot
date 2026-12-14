@@ -110,6 +110,11 @@ test('studioFlowDefinition: as a user, two HTTP connections, no Key Vault, and C
   assert.equal(actions.Save_agent_credits.type, 'Scope');
   assert.equal(actions.Save_agent_credits_create.inputs.host.connectionName, CONNECTORS.storage.name);
   assert.deepEqual(actions.Get_allocations.runAfter, { Get_entitlement: ['Succeeded'] });
+  // The route returns a bare array: selecting ['value'] on it fails the loop, so it must not happen.
+  const each = actions.For_each_environment.foreach;
+  assert.ok(!/body\('Get_allocations'\)\?\['value'\]/.test(each), 'never selects a property on the raw response');
+  assert.match(each, /startsWith\(trim\(string\(coalesce\(body\('Get_allocations'\), ''\)\)\), '\['\), concat\('\{"value":'/, 'a bare array is wrapped as { value }');
+  assert.match(each, /\?\['value'\], json\('\[\]'\)\)$/, 'an object with value, or nothing, still reads as a list');
 
   assert.equal(kindOf(Object.keys(actions.Rows.inputs.select)), 'studioAgentDaily');
   assert.equal(kindOf(Object.keys(actions.User_page_rows.inputs.select)), 'studioUserDaily');
@@ -134,7 +139,9 @@ test('studioFlowDefinition: the first run reads about six months, then marks it 
   assert.match(days, /401, 403/, 'a refused read is a sign-in problem, not a first run');
   assert.equal(actions.For_each_day.foreach, "@range(1, variables('Days'))");
   assert.deepEqual(actions.Mark_backfill_done.runAfter, { Any_agent_credits: ['Succeeded'] });
-  assert.deepEqual(actions.Mark_backfill_done.expression, { greater: ["@variables('Days')", STUDIO_FLOW_DAYS] });
+  assert.deepEqual(actions.Mark_backfill_done.expression, {
+    and: [{ greater: ["@variables('Days')", STUDIO_FLOW_DAYS] }, { equals: ["@actions('For_each_day')?['status']", 'Succeeded'] }],
+  }, 'a refused or failed history read is retried in full next run, not marked done');
   assert.equal(actions.Save_backfill_marker.inputs.parameters['request/url'], `${marker}?resource=file`);
   assert.ok(!FLOW_STATE_DIR.startsWith(UPLOAD_DIR), 'the marker is outside the drop folder the router reads');
 });

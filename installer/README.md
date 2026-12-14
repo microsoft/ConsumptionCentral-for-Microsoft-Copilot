@@ -364,7 +364,10 @@ flow `Consumption Central - Copilot Studio credits` in the Power Platform enviro
 **turned off**, then helps you sign in to it and turns it on. Each day, an hour before the
 pipeline, it reads credits by environment, agent and user, and the tenant's entitlement, from the
 Power Platform licensing API. Its first run loads about six months; later runs restate the last
-ten days. The environment's DLP policy must allow *HTTP with Microsoft Entra ID (preauthorized)*,
+ten days. If any day of that history can't be read, the first run isn't marked done, so the next
+run reads the six months again. Some tenants are refused credits by agent and by user (403) even
+for a Global administrator while the entitlement still loads; the Studio pages then show the
+tenant and environment snapshot only. The environment's DLP policy must allow *HTTP with Microsoft Entra ID (preauthorized)*,
 and people with access to the environment can see the flow.
 
 It needs Power Automate Premium: whoever signs in to its HTTP with Microsoft Entra ID connections,
