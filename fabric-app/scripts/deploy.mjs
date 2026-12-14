@@ -408,13 +408,18 @@ async function listWorkspaceItems(workspaceId, token) {
         }
         visited.add(next.href);
         let response;
-        try {
-            response = await fetch(next, { headers: {
-                Authorization: `Bearer ${token}`,
-                "x-ms-fabric-skill": "semantic-model-authoring",
-            } });
-        } catch (error) {
-            throw new DeploymentVerificationError(`Fabric workspace-item GET failed. ${verificationReason(error)}`, { cause: error });
+        for (let attempt = 1; !response; attempt += 1) {
+            try {
+                response = await fetch(next, { headers: {
+                    Authorization: `Bearer ${token}`,
+                    "x-ms-fabric-skill": "semantic-model-authoring",
+                } });
+            } catch (error) {
+                // Rayfin runs synchronously, so the preflight keep-alive socket can be closed by the server
+                // before the readback reuses it. A GET is safe to retry once on a fresh connection.
+                if (attempt < 2) continue;
+                throw new DeploymentVerificationError(`Fabric workspace-item GET failed. ${verificationReason(error)}`, { cause: error });
+            }
         }
         if (!response.ok) {
             const advice = [401, 403].includes(response.status) ? " Check token validity, tenant identity and workspace permissions." : "";
