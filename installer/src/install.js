@@ -42,7 +42,7 @@ import {
   PIPELINE_NAME,
 } from './steps/fabric.js';
 import { notebookSettings } from './steps/notebook-settings.js';
-import { ensureModelConnection, ensureSemanticModel, modelUrl, pendingReloads, refreshModel, rotateModelSecret, settleReloads, verifyModel } from './steps/model.js';
+import { apiOnlySettings, ensureModelConnection, ensureSemanticModel, modelUrl, pendingReloads, refreshModel, rotateModelSecret, settleReloads, verifyModel } from './steps/model.js';
 import { confirmPlan, plan, preflight } from './steps/plan.js';
 import { checkPrereqs } from './prereqs.js';
 import { ensureReports, reportsOn, reportsSummary } from './steps/report.js';
@@ -888,6 +888,7 @@ export function preview(o) {
       server: sm.server ?? 'your-endpoint.datawarehouse.fabric.microsoft.com',
       database: /** @type {string} */ (ctx.config.fabric.lakehouseName),
       prices: priceParameters(config.prices),
+      ...apiOnlySettings(config),
     });
     writeFileSync(join(out, 'model.bim'), `${JSON.stringify(bim, null, 2)}\n`, 'utf8');
   }

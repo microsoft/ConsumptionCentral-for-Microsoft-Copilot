@@ -54,6 +54,16 @@ calendar funding months, preserves older history, and replaces the balance snaps
 | `CopilotCostFundingMonthly.csv` | `copilot_cost_funding_monthly` | Copilot Credit Funding | Month × funding class |
 | `CopilotCostBalance.csv` | `copilot_cost_balance` | Copilot Credit Balance | Snapshot × billing method |
 | `CopilotCostUserServiceDaily.csv` | `copilot_cost_user_service_daily` | Copilot Credit User Service | Day × user × service |
+| — (Fabric only) | `copilot_cost_policy` | SpendingPolicy (after Viva's policy file) | Snapshot × spending policy |
+
+The Fabric notebook also reads the spending policies and each policy's service settings into
+`copilot_cost_policy`, replaced whole each run (the same contract as DataHub's table).
+`CopilotCostManagement.Read.All` covers these reads, as does the least-privileged
+`CopilotCostManagement-Policy.Read.All`. If Graph refuses them (HTTP 403 or 404), the run warns,
+names the permission, and leaves the table as it was; other failures stop the run before any write.
+In the installer's semantic model, `SpendingPolicy` and the seat roster's `VivaPolicyLookup` read
+Viva's `viva_spending_policy` first and then `copilot_cost_policy`; where both list a policy,
+Viva's row wins. The Local CSV collector doesn't write policies.
 
 Per-user rows come from the daily user usage report, then one usage-detail request per active
 user-day to split credits by service. `--user-details` (Local CSV) or `USER_DETAIL_LIMIT`

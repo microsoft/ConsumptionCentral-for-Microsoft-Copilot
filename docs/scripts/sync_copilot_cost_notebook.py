@@ -26,7 +26,8 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
 import requests
-from pyspark.sql.types import DateType, DoubleType, LongType, StringType, StructField, StructType
+from pyspark.sql.types import (BooleanType, DateType, DoubleType, LongType, StringType, StructField,
+                               StructType, TimestampType)
 
 class CollectionError(Exception):
     pass
@@ -58,8 +59,10 @@ del secret, response
 now = datetime.now(timezone.utc)
 end = now.date()
 start = end - timedelta(days=DAYS)
-datasets = collect(GraphClient(token), start, end, now.isoformat(), USER_DETAIL_LIMIT)
-del token
+client = GraphClient(token)
+datasets = collect(client, start, end, now.isoformat(), USER_DETAIL_LIMIT)
+policies = spending_policies(client)
+del token, client
 
 def schema(fields):
     return StructType([StructField(name, kind, True) for name, kind in fields])
@@ -77,6 +80,13 @@ user_schema = schema([("Date", DateType()), ("UserId", StringType()),
                       ("UserPrincipalName", StringType()), ("ServiceId", StringType()),
                       ("ConsumedQuantity", DoubleType()), ("SessionCount", LongType()),
                       ("Unit", StringType())])
+policy_schema = schema([("spending_policy_id", StringType()), ("name", StringType()),
+                        ("plan_limit", DoubleType()), ("user_limit", DoubleType()),
+                        ("included_services", StringType()), ("audience_type", StringType()),
+                        ("status", StringType()), ("billing_methods", StringType()),
+                        ("cowork_enabled", BooleanType()), ("workiq_enabled", BooleanType()),
+                        ("member_count", LongType()), ("snapshot_at", TimestampType()),
+                        ("_loaded_at", TimestampType())])
 
 def number(value):
     return None if value == "" else float(value)
@@ -97,6 +107,12 @@ writes = [
     ("copilot_cost_balance", spark.createDataFrame(balances, balance_schema), None, None),
     ("copilot_cost_user_service_daily", spark.createDataFrame(users, user_schema), "Date", start),
 ]
+# Spending policies are a snapshot, replaced whole. When Graph refused the reads (None), an
+# existing table keeps its rows; a first run still creates it empty so the model can read it.
+if policies is not None or not spark.catalog.tableExists(POLICY_TABLE):
+    loaded = now.replace(tzinfo=None)
+    policy_rows = [tuple(r[name] for name in POLICY_COLUMNS) + (loaded, loaded) for r in policies or []]
+    writes.append((POLICY_TABLE, spark.createDataFrame(policy_rows, policy_schema), None, None))
 
 # Check every existing table before the first write. Each table write is atomic, but the
 # tables are not one transaction. If a write fails, stop refresh and rerun the notebook.
@@ -119,6 +135,8 @@ for table, frame, column, cut in writes:
         frame.write.format("delta").mode("overwrite").option("mergeSchema", "true").saveAsTable(table)
     print(f"Updated {table}: {frame.count():,} rows")
 print("Service, funding, balance and user usage are separate credit views; do not add them together.")
+if policies is None:
+    print(f"{POLICY_TABLE} was left as it was.")
 '''
 
 

@@ -67,6 +67,45 @@ def jwt(claims):
     return "header." + part + ".signature"
 
 
+LIMITED = {"@odata.type": "#microsoft.graph.limitedCostManagementQuantity", "unit": "copilotCredit"}
+UNLIMITED = {"@odata.type": "#microsoft.graph.unlimitedCostManagementQuantity", "unit": "copilotCredit"}
+POLICIES = collector.ROOT + "/spendingPolicies"
+
+
+class PolicyClient:
+    """Serves the documented list example over two pages, plus each policy's service settings."""
+
+    def __init__(self, fail=None, status=403):
+        self.urls, self.fail, self.status = [], fail, status
+        second = POLICIES + "?%24skiptoken=next"
+        self.pages = {
+            POLICIES: {"value": [{
+                "@odata.type": "#microsoft.graph.selectedGroupsSpendingPolicy", "id": "p-groups",
+                "displayName": "Pilot teams monthly cap", "status": "enabled",
+                "periodLimit": {**LIMITED, "value": 10000}, "perUserLimit": {**LIMITED, "value": 500},
+                "billingMethods": "prepaidCredits,payAsYouGo"}], "@odata.nextLink": second},
+            second: {"value": [{
+                "@odata.type": "#microsoft.graph.allUsersSpendingPolicy", "id": "p-all",
+                "displayName": "Tenant wide baseline", "status": "disabled",
+                "periodLimit": UNLIMITED, "perUserLimit": UNLIMITED, "billingMethods": "notSpecified"}]},
+            POLICIES + "/p-groups/serviceSettings": {"value": [
+                {"serviceId": "cowork", "state": "enabled"}, {"serviceId": "workIQ", "state": "disabled"}]},
+            POLICIES + "/p-all/serviceSettings": {"value": [
+                {"serviceId": "workIQ", "state": "enabled"}, {"serviceId": "cowork", "state": "enabled"}]},
+        }
+        self.client = collector.GraphClient("not-a-real-token")
+        self.client.get = self.get
+
+    def get(self, url):
+        self.urls.append(url)
+        if self.fail and self.fail in url:
+            raise collector.GraphStatusError(self.status)
+        return self.pages[url]
+
+    def list(self, url):
+        return self.client.list(url)
+
+
 class CollectorTests(unittest.TestCase):
     def test_selectors_funding_and_balance_are_distinct(self):
         client = Client()
@@ -174,6 +213,38 @@ class CollectorTests(unittest.TestCase):
         client.get = Mock(side_effect=collector.GraphStatusError(503))
         with self.assertRaises(CollectionError):
             collector.collect_users(client, date(2026, 7, 1), date(2026, 7, 2))
+
+    def test_spending_policies_follow_pages_and_map_limits_and_services(self):
+        client = PolicyClient()
+        rows = collector.spending_policies(client)
+        self.assertEqual([list(row) for row in rows], [collector.POLICY_COLUMNS] * 2)
+        self.assertEqual(rows, [
+            {"spending_policy_id": "p-all", "name": "Tenant wide baseline", "plan_limit": None,
+             "user_limit": None, "included_services": "Cowork;WorkIQ", "audience_type": "allUsers",
+             "status": "disabled", "billing_methods": "notSpecified", "cowork_enabled": True,
+             "workiq_enabled": True, "member_count": None},
+            {"spending_policy_id": "p-groups", "name": "Pilot teams monthly cap", "plan_limit": 10000.0,
+             "user_limit": 500.0, "included_services": "Cowork", "audience_type": "selectedGroups",
+             "status": "enabled", "billing_methods": "prepaidCredits,payAsYouGo", "cowork_enabled": True,
+             "workiq_enabled": False, "member_count": None}])
+        self.assertEqual(client.urls[:2], [POLICIES, POLICIES + "?%24skiptoken=next"])
+
+    def test_refused_policy_reads_leave_the_table_and_name_the_permission(self):
+        for fail, status in (("/spendingPolicies", 403), ("/spendingPolicies", 404),
+                             ("/serviceSettings", 403)):
+            with self.subTest(fail=fail, status=status), redirect_stdout(io.StringIO()) as output:
+                self.assertIsNone(collector.spending_policies(PolicyClient(fail, status)))
+                self.assertIn("CopilotCostManagement-Policy.Read.All", output.getvalue())
+
+    def test_other_policy_failures_and_bad_records_fail(self):
+        with self.assertRaises(collector.GraphStatusError):
+            collector.spending_policies(PolicyClient("/serviceSettings", 503))
+        for change in ({"id": "p-all"}, {"id": ""}, {"periodLimit": {**LIMITED, "value": "lots"}},
+                       {"perUserLimit": {**LIMITED, "value": float("inf")}}, {"periodLimit": 5}):
+            client = PolicyClient()
+            client.pages[POLICIES]["value"][0].update(change)
+            with self.subTest(change=change), self.assertRaises(CollectionError):
+                collector.spending_policies(client)
 
     def test_graph_throttling_waits_for_retry_after(self):
         headers = Message()

@@ -59,6 +59,53 @@ const MODEL_FILE = /** @type {string} */ (realSources().modelFile);
 const template = loadTemplateModel(MODEL_FILE);
 const settings = { server: 'abc.datawarehouse.fabric.microsoft.com', database: 'ConsumptionCentral' };
 
+test('Spending policies read Viva first, then the Graph policy snapshot, in both policy queries', () => {
+  const model = buildModel(template, settings).model;
+  const policy = model.tables.find((t) => t.name === 'SpendingPolicy').partitions[0].source.expression.join('\n');
+  const lookup = [/** @type {any} */ (model.expressions?.find((e) => e.name === 'VivaPolicyLookup')).expression].flat().join('\n');
+  for (const text of [policy, lookup]) {
+    assert.match(text, /List\.RemoveNulls\(\{ReadPolicies\("viva_spending_policy"\), ReadPolicies\("copilot_cost_policy"\)\}\)/,
+      'Viva comes first, so Table.Distinct keeps its row');
+    assert.match(text, /Text\.Lower\(Text\.Trim\(Text\.From\(\[spending_policy_id\]\)\)\)/);
+    assert.match(text, /if List\.IsEmpty\(PolicySources\) then null/, 'no table keeps the template\'s empty result');
+    assert.equal(text.split('GetTable("viva_spending_policy")').length, 1, 'the original single read is replaced');
+  }
+  assert.match(policy, /"cost_centre", "department", "billing_owner", "charge_code"\}/, 'Viva\'s billing columns still load');
+  const before = template.model.tables.find((t) => t.name === 'SpendingPolicy');
+  const after = model.tables.find((t) => t.name === 'SpendingPolicy');
+  assert.deepEqual({ ...after, partitions: before.partitions }, before, 'columns and measures are unchanged');
+  const again = buildModel({ compatibilityLevel: template.compatibilityLevel, model }, settings).model;
+  assert.deepEqual(again.tables.find((t) => t.name === 'SpendingPolicy'), after);
+
+  const drifted = structuredClone(template);
+  /** @type {any} */ (drifted.model.expressions?.find((e) => e.name === 'VivaPolicyLookup')).expression = 'let\n\tTbl = null\nin\n\tTbl';
+  assert.throws(() => buildModel(drifted, settings), /VivaPolicyLookup no longer reads viva_spending_policy/);
+});
+
+test('API-only empty states say why a source has no rows, and change nothing else', () => {
+  const measures = (/** @type {any} */ model) => Object.fromEntries(model.tables.flatMap((/** @type {any} */ t) =>
+    (t.measures ?? []).map((/** @type {any} */ m) => [`${t.name}[${m.name}]`, [m.expression].flat().join('\n')])));
+  const plain = measures(buildModel(template, settings).model);
+  const api = measures(buildModel(template, { ...settings, apiOnly: { github: false, azure: false } }).model);
+  const connected = measures(buildModel(template, { ...settings, apiOnly: { github: true, azure: true } }).model);
+  const changed = Object.keys(api).filter((k) => api[k] !== plain[k]).sort();
+  assert.deepEqual(changed, [
+    'AzureDeploymentHealth[Azure Health Source Note]', 'Cowork Tasks[Cowork Task Status Message]',
+    'GitHub Usage[GHCP Basis Note]', 'GitHub Usage[GHCP Cost Headline]', 'GitHub Usage[GHCP Forecast Summary]',
+    'GitHub Usage[GHCP Seat Review Note]', 'Settings[Studio Snapshot Note]']);
+  assert.match(api['Cowork Tasks[Cowork Task Status Message]'], /_supplied = 0, "No Cowork task data: tasks come only from the optional Viva Insights Cowork task export/);
+  assert.match(api['Settings[Studio Snapshot Note]'], /IF\(ISBLANK\(CALCULATE\(COUNTROWS\('Credit Consumption \(User\)'\), REMOVEFILTERS\(\)\)\), "No per-user Studio rows: per-user credits need the Power Platform admin center user export/);
+  assert.match(api['Settings[Studio Snapshot Note]'], /IF\(UserRows = 0, "No matching user-detail rows. ", ""\)/, 'a filtered-out selection keeps its own note');
+  for (const name of ['GHCP Basis Note', 'GHCP Cost Headline', 'GHCP Seat Review Note', 'GHCP Forecast Summary']) {
+    const key = `GitHub Usage[${name}]`;
+    assert.match(api[key], /ISBLANK\(CALCULATE\(COUNTROWS\('GitHub Usage'\), REMOVEFILTERS\(\)\)\),\n {4}"GitHub Copilot isn't connected/);
+    assert.match(connected[key], /"GitHub Copilot is connected, but no billed usage has loaded yet/);
+    assert.ok(api[key].includes(plain[key].split('\n').map((l) => `    ${l}`).join('\n')), `${name} keeps its own text when rows exist`);
+  }
+  assert.match(api['AzureDeploymentHealth[Azure Health Source Note]'], /aren't configured for this install/);
+  assert.match(connected['AzureDeploymentHealth[Azure Health Source Note]'], /The Azure source is configured, but no deployment or health rows/);
+});
+
 test('Studio Azure measures use explicit product tags rather than the shared billing service', () => {
   const model = buildModel(template, settings).model;
   const original = template.model.tables.find((t) => t.name === 'AzureAiSpend');

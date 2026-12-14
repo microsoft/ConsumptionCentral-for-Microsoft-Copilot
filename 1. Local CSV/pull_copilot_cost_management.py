@@ -10,6 +10,9 @@ userUsageDetails call per active user and day, up to --user-details calls.
 Users past that limit, or without a raw detail, keep their daily total under
 the "unattributed" service. User principal names need User.Read.All; without
 it the Entra object ID is kept.
+
+spending_policies() reads spending policies and their service settings for the
+Fabric notebook's copilot_cost_policy table; this script doesn't write them.
 """
 
 import argparse
@@ -301,6 +304,88 @@ def collect(client, start, end, as_of, user_details=USER_DETAILS):
         BALANCE_FILE: (BALANCE_HEADERS, distinct(balance, ["BillingMethod"])),
         USER_FILE: (USER_HEADERS, collect_users(client, start, end, user_details)),
     }
+
+
+POLICY_TABLE = "copilot_cost_policy"
+# The same columns as DataHub's copilot_cost_policy. member_count stays empty: membership isn't read here.
+POLICY_COLUMNS = ["spending_policy_id", "name", "plan_limit", "user_limit", "included_services",
+                  "audience_type", "status", "billing_methods", "cowork_enabled", "workiq_enabled",
+                  "member_count"]
+POLICY_SERVICE_NAMES = {"cowork": "Cowork", "workIQ": "WorkIQ"}
+POLICY_AUDIENCES = {"#microsoft.graph.allUsersSpendingPolicy": "allUsers",
+                    "#microsoft.graph.selectedGroupsSpendingPolicy": "selectedGroups"}
+POLICY_PERMISSION = "CopilotCostManagement-Policy.Read.All or CopilotCostManagement.Read.All"
+
+
+def optional_text(value):
+    return (value.strip() or None) if isinstance(value, str) else None
+
+
+def limit_value(limit):
+    """A costManagementQuantity's value; None when it's unlimited or missing."""
+    if limit is None:
+        return None
+    if not isinstance(limit, dict):
+        raise CollectionError("Invalid spending policy limit in Graph response")
+    if "unlimited" in str(limit.get("@odata.type") or "").lower() or limit.get("value") is None:
+        return None
+    value = limit["value"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise CollectionError("Invalid spending policy limit in Graph response")
+    return float(value)
+
+
+def spending_policies(client):
+    """copilot_cost_policy rows, or None when Graph refuses the policy reads (HTTP 403 or 404).
+
+    None leaves the table as it is. Every policy and its service settings are read before
+    anything is returned, so a failed read never yields a partial policy list.
+    """
+    try:
+        policies = {}
+        for item in client.list(ROOT + "/spendingPolicies"):
+            if not isinstance(item, dict):
+                raise CollectionError("Invalid Graph spending policy record")
+            policy = optional_text(item.get("id"))
+            if policy is None or policy in policies:
+                raise CollectionError("Missing or duplicate spending policy id in Graph response")
+            policies[policy] = item
+        settings = {}
+        for policy in sorted(policies):
+            states = {}
+            for item in client.list(ROOT + "/spendingPolicies/" + quote(policy, safe="") + "/serviceSettings"):
+                if not isinstance(item, dict):
+                    raise CollectionError("Invalid Graph spending policy service setting")
+                service = optional_text(item.get("serviceId"))
+                if service is not None:
+                    states[service] = optional_text(item.get("state"))
+            settings[policy] = states
+    except GraphStatusError as exc:
+        if exc.code not in (403, 404):
+            raise
+        print(f"Spending policies were not read: {exc} (needs {POLICY_PERMISSION}); "
+              f"{POLICY_TABLE} is left as it is.")
+        return None
+    rows = []
+    for policy in sorted(policies):
+        item, states = policies[policy], settings[policy]
+        billing = item.get("billingMethods")
+        if isinstance(billing, list):
+            billing = ",".join(str(method) for method in billing)
+        kind = item.get("@odata.type")
+        rows.append({
+            "spending_policy_id": policy, "name": optional_text(item.get("displayName")),
+            "plan_limit": limit_value(item.get("periodLimit")),
+            "user_limit": limit_value(item.get("perUserLimit")),
+            "included_services": ";".join(sorted(POLICY_SERVICE_NAMES.get(service, service)
+                                                 for service, state in states.items()
+                                                 if state == "enabled")) or None,
+            "audience_type": POLICY_AUDIENCES.get(kind, optional_text(kind)),
+            "status": optional_text(item.get("status")), "billing_methods": optional_text(billing),
+            "cowork_enabled": states.get("cowork") == "enabled",
+            "workiq_enabled": states.get("workIQ") == "enabled", "member_count": None,
+        })
+    return rows
 
 
 def app_token(payload):

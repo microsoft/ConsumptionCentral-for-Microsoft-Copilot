@@ -7,6 +7,14 @@ from uuid import UUID
 
 import sync_copilot_cost_notebook as generated
 
+POLICY_COLUMNS = ["spending_policy_id", "name", "plan_limit", "user_limit", "included_services",
+                  "audience_type", "status", "billing_methods", "cowork_enabled", "workiq_enabled",
+                  "member_count"]
+POLICY = {"spending_policy_id": "p1", "name": "Pilot teams monthly cap", "plan_limit": 10000.0,
+          "user_limit": 500.0, "included_services": "Cowork", "audience_type": "selectedGroups",
+          "status": "enabled", "billing_methods": "prepaidCredits,payAsYouGo", "cowork_enabled": True,
+          "workiq_enabled": False, "member_count": None}
+
 
 class Frame:
     def __init__(self, spark, rows, schema):
@@ -68,7 +76,7 @@ class NotebookTests(unittest.TestCase):
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), "notebook", "exec")
 
-    def context(self, spark, collector):
+    def context(self, spark, collector, policies=None):
         item = SimpleNamespace
         return {
             "TENANT_ID": "00000000-0000-0000-0000-000000000001",
@@ -81,8 +89,11 @@ class NotebookTests(unittest.TestCase):
             "requests": item(post=lambda *a, **k: item(status_code=200, json=lambda: {"access_token": "test"})),
             "app_token": lambda value: value["accessToken"], "GraphClient": lambda token: token,
             "collect": collector, "CollectionError": RuntimeError, "spark": spark,
+            "spending_policies": policies or (lambda _client: []),
+            "POLICY_TABLE": "copilot_cost_policy", "POLICY_COLUMNS": POLICY_COLUMNS,
             "DateType": lambda: "date", "DoubleType": lambda: "double", "LongType": lambda: "bigint",
-            "StringType": lambda: "string", "StructField": lambda name, kind, _: (name, kind),
+            "StringType": lambda: "string", "BooleanType": lambda: "boolean",
+            "TimestampType": lambda: "timestamp", "StructField": lambda name, kind, _: (name, kind),
             "StructType": lambda fields: fields,
             "SERVICE_FILE": "services", "FUNDING_FILE": "funding", "BALANCE_FILE": "balance",
             "USER_FILE": "users",
@@ -149,6 +160,35 @@ class NotebookTests(unittest.TestCase):
         exec(generated.RUN, self.context(spark, empty))
         self.assertEqual([row[1] for row in spark.table("copilot_cost_service_daily").rows], ["older"])
         self.assertEqual(spark.table("copilot_cost_balance").rows, [])
+
+    def test_policies_replace_the_snapshot_and_a_refused_read_keeps_it(self):
+        spark = Spark()
+        exec(generated.RUN, self.context(spark, self.datasets, lambda _client: [POLICY]))
+        rows = spark.table("copilot_cost_policy").rows
+        self.assertEqual([row[:11] for row in rows], [tuple(POLICY[c] for c in POLICY_COLUMNS)])
+        self.assertEqual(rows[0][11], rows[0][12])
+        self.assertEqual([name for name, _ in spark.table("copilot_cost_policy").dtypes][-2:],
+                         ["snapshot_at", "_loaded_at"])
+
+        spark.writes.clear()
+        exec(generated.RUN, self.context(spark, self.datasets, lambda _client: None))
+        self.assertNotIn("copilot_cost_policy", spark.writes)
+        self.assertEqual(spark.table("copilot_cost_policy").rows, rows)
+
+        exec(generated.RUN, self.context(spark, self.datasets, lambda _client: []))
+        self.assertEqual(spark.table("copilot_cost_policy").rows, [])
+
+    def test_first_run_without_policy_access_creates_an_empty_policy_table(self):
+        spark = Spark()
+        exec(generated.RUN, self.context(spark, self.datasets, lambda _client: None))
+        self.assertEqual(spark.table("copilot_cost_policy").rows, [])
+
+    def test_policy_failure_prevents_all_writes(self):
+        spark = Spark()
+        failing = Mock(side_effect=RuntimeError("HTTP 503"))
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            exec(generated.RUN, self.context(spark, self.datasets, failing))
+        self.assertEqual(spark.writes, [])
 
 
 if __name__ == "__main__":
