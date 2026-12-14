@@ -362,12 +362,13 @@ Without it, use the Lakehouse folder.
 With Copilot Studio credits set to **Connected (Power Automate flow)**, the installer creates the
 flow `Consumption Central - Copilot Studio credits` in the Power Platform environment you pick,
 **turned off**, then helps you sign in to it and turns it on. Each day, an hour before the
-pipeline, it reads credits by environment, agent and user, and the tenant's entitlement, from the
-Power Platform licensing API. Its first run loads about six months; later runs restate the last
-ten days. If any day of that history can't be read, the first run isn't marked done, so the next
-run reads the six months again. Some tenants are refused credits by agent and by user (403) even
-for a Global administrator while the entitlement still loads; the Studio pages then show the
-tenant and environment snapshot only. The environment's DLP policy must allow *HTTP with Microsoft Entra ID (preauthorized)*,
+pipeline, it reads the tenant's Copilot Studio entitlement and each environment's allocation from
+the Power Platform licensing API, and saves them as one snapshot. It doesn't read credits by agent
+or by user: Microsoft deprecated those licensing routes (`/licensing/entitlements/MCSMessages/resources`
+and `/users`), and they refuse even a Global administrator. For credits by agent and environment,
+turn on the [usage reports preview](#copilot-studio-usage-reports-preview) (`studioCredits=reports`).
+Per-user credits come only from the Power Platform admin center **Users** export; neither API has
+them. The environment's DLP policy must allow *HTTP with Microsoft Entra ID (preauthorized)*,
 and people with access to the environment can see the flow.
 
 It needs Power Automate Premium: whoever signs in to its HTTP with Microsoft Entra ID connections,
@@ -391,12 +392,12 @@ sign in as a Power Platform, Billing or Global administrator. For OneLake, the B
 `https://onelake.dfs.fabric.microsoft.com` and the Resource URI `https://storage.azure.com`; sign
 in as someone with Contributor or higher on the workspace. Save, then turn it on.
 
-**Load the Studio credits now.** The flow loads its first six months on its first run, which is
+**Save the entitlement now.** The flow saves its first snapshot on its first run, which is
 otherwise the next day. Once it's on, choose **Run** in Power Automate. Or use `run`, or **Repair
-or change**: when the flow is on and hasn't loaded them yet (there's no
-`Files/consumption_central_flows/studio_backfill_done` in the Lakehouse), the installer offers to
-run it as you, and waits for it so the pipeline that follows picks up its files. `--yes` never
-runs it.
+or change**: when the flow is on and has never run successfully, the installer offers to run it as
+you, and waits for it so the pipeline that follows picks up its file. `--yes` never runs it.
+Files earlier versions of the flow saved (`StudioApiAgentDaily_*.csv`, `StudioApiUserDaily_*.csv`)
+stay loaded.
 
 The flow writes to the drop folder as the person who signed in to the OneLake connection, so
 there's no secret. (With `--flow-identity app` it writes as the app registration instead, with
@@ -417,6 +418,9 @@ This is an explicit delegated-only opt-in, skipped by the app-registration core.
 On **Fabric**, `--data studioCredits=reports` selects the optional report-package ingestion,
 resource report visuals and app capability. The shipped scheduler uses Power Automate;
 a delegated direct API pull can also provide the paired package. It is not a core setup gate.
+It also creates the entitlement flow above, which keeps the tenant and environment snapshot. The
+reports give credits by agent (resource) and environment; they have **no per-user rows**, so
+per-user credits still need the Power Platform admin center Users export.
 
 On **No Fabric**, use `--data studioCredits=reports` or choose it in Advanced source settings.
 The installer creates the preview and fallback licensing flows with SharePoint writers and

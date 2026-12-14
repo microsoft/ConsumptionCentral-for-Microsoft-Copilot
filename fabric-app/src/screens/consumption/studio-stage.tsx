@@ -413,7 +413,7 @@ function StudioContent({ options, rates, sources }: StudioStageProps & { sources
                         <TruncationNote shown={agents.table.rows.length} total={listTotal(agents.table)} noun="resources" by="by credits" />
                     )}
                 </div>
-                {!hasUsers ? <QueryEmpty title="User consumption unavailable" description="No per-user Studio consumption source is loaded. Tenant entitlement balances do not report active users." /> : <RollupGrid
+                {!hasUsers ? <QueryEmpty title="User consumption unavailable" description="No per-user Studio consumption source is loaded. Per-user detail comes only from the Power Platform admin center Users export; tenant entitlement balances and the usage reports (preview) do not report users." /> : <RollupGrid
                     result={users}
                     toTree={toStudioUserTree}
                     labelColumn={STUDIO_LABEL_COLUMN}
