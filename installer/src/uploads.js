@@ -107,8 +107,8 @@ export const DATA_SOURCES = [
     group: USAGE_GROUP,
     modeLabels: { api: 'Connected (Power Automate flow)', reports: 'Connected (New API: reports preview)', csv: 'Upload CSV only' },
     hints: {
-      api: 'A daily Power Automate flow reads the Power Platform licensing API. Whoever signs in to the flow needs Power Automate Premium, and signs in to its connections once. Exports are optional, and they win for the months they cover.',
-      reports: 'Opt in to the preview reports API alongside the existing flow as fallback. It needs Power Automate Premium and a delegated Global, Power Platform or Dynamics 365 administrator. Generation, download and paired OneLake publication have been tenant-validated; model refresh remains unverified.',
+      api: 'A daily Power Automate flow reads the tenant entitlement and each environment\'s allocation from the Power Platform licensing API: no per-agent or per-user credits. Whoever signs in to the flow needs Power Automate Premium, and signs in to its connections once. Upload the exports for agent and user detail; they win for the months they cover.',
+      reports: 'Opt in to the preview reports API for credits by agent and environment, alongside the entitlement flow. It has no per-user rows: those come only from the Users export. It needs Power Automate Premium and a delegated Global, Power Platform or Dynamics 365 administrator. Generation, download and paired OneLake publication have been tenant-validated; model refresh remains unverified.',
       csv: 'Upload the exports each month. No flow.',
     },
     export: {

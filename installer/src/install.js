@@ -275,7 +275,7 @@ export async function install(ctx, opts) {
     if (shareReportPending(config)) await shareReport(ctx);
   }
 
-  // A Studio flow that's on but hasn't loaded its six months yet: run it now, before the pipeline.
+  // A Studio flow that's on but has never run: run it now, before the pipeline.
   if (withUploads) await offerStudioRun(ctx, { pipelineNext: !!ctx.runFirstLoad && !waitFor && vaultReachable, quietWhenOff: true });
 
   if (withTerms) {

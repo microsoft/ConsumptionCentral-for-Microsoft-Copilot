@@ -27,20 +27,16 @@ import {
 import { run } from '../src/install.js';
 import { ensureWorkspaceRole } from '../src/steps/model.js';
 import {
-  BACKFILL_MARKER,
   connectionReferencesOf,
   isBound,
   CONNECTORS,
   connectorsUsed,
-  FLOW_STATE_DIR,
   flowClientData,
   flowFile,
   hourBefore,
   nameByConnection,
   newConnections,
   oneLakeEndpoint,
-  STUDIO_BACKFILL_DAYS,
-  STUDIO_FLOW_DAYS,
   STUDIO_FLOW_NAME,
   STUDIO_REPORTS_DAYS,
   STUDIO_REPORTS_FLOW_NAME,
@@ -93,7 +89,7 @@ test('hourBefore: an hour before the pipeline, wrapping past midnight', () => {
   assert.deepEqual(hourBefore('00:15'), { hours: [23], minutes: [15] });
 });
 
-test('studioFlowDefinition: as a user, two HTTP connections, no Key Vault, and CSVs the router recognises', () => {
+test('studioFlowDefinition: as a user, two HTTP connections, no Key Vault, and an entitlement CSV the router recognises', () => {
   const def = studioFlowDefinition(USER, SCHEDULE);
   assertWellFormed(def);
   assert.deepEqual(def.triggers.Daily.recurrence.schedule, { hours: [1], minutes: [0] });
@@ -102,63 +98,41 @@ test('studioFlowDefinition: as a user, two HTTP connections, no Key Vault, and C
   assert.deepEqual(connectorsUsed(def), [CONNECTORS.entra.name, CONNECTORS.storage.name].sort());
   assert.ok(!/keyvault|Get_client_secret/i.test(JSON.stringify(def)));
 
-  const url = actions.Get_agent_credits.inputs.parameters['request/url'];
-  assert.match(url, /^https:\/\/api\.powerplatform\.com\/licensing\/entitlements\/MCSMessages\/resources\?api-version=2024-10-01&fromDate=@\{variables\('Day'\)\}&toDate=@\{variables\('Day'\)\}/);
-  assert.match(url, /continuationtoken=/);
-  assert.equal(actions.Get_agent_credits.inputs.host.connectionName, CONNECTORS.entra.name);
-  assert.equal(actions.Any_agent_credits.type, 'If');
-  assert.equal(actions.Save_agent_credits.type, 'Scope');
-  assert.equal(actions.Save_agent_credits_create.inputs.host.connectionName, CONNECTORS.storage.name);
+  assert.equal(actions.Get_entitlement.inputs.parameters['request/url'], 'https://api.powerplatform.com/licensing/entitlements/MCSMessages?api-version=2024-10-01');
+  assert.equal(actions.Get_entitlement.inputs.host.connectionName, CONNECTORS.entra.name);
+  assert.equal(actions.Save_entitlement.type, 'Scope');
+  assert.equal(actions.Save_entitlement_create.inputs.host.connectionName, CONNECTORS.storage.name);
   assert.deepEqual(actions.Get_allocations.runAfter, { Get_entitlement: ['Succeeded'] });
   // The route returns a bare array: selecting ['value'] on it fails the loop, so it must not happen.
   const each = actions.For_each_environment.foreach;
   assert.ok(!/body\('Get_allocations'\)\?\['value'\]/.test(each), 'never selects a property on the raw response');
   assert.match(each, /startsWith\(trim\(string\(coalesce\(body\('Get_allocations'\), ''\)\)\), '\['\), concat\('\{"value":'/, 'a bare array is wrapped as { value }');
   assert.match(each, /\?\['value'\], json\('\[\]'\)\)$/, 'an object with value, or nothing, still reads as a list');
-
-  assert.equal(kindOf(Object.keys(actions.Rows.inputs.select)), 'studioAgentDaily');
-  assert.equal(kindOf(Object.keys(actions.User_page_rows.inputs.select)), 'studioUserDaily');
   assert.equal(kindOf(Object.keys(actions.Entitlement_rows.inputs.variables[0].value[0])), 'studioEntitlement');
+  // The entitlement is saved last, so the run's result is the entitlement's.
+  assert.equal(Object.keys(def.actions).at(-1), 'Save_entitlement');
 });
 
-test('studioFlowDefinition: environment names come from the environments call', () => {
+test('studioFlowDefinition: never calls the deprecated per-agent or per-user licensing routes', () => {
+  for (const target of [USER, APP]) {
+    const def = studioFlowDefinition(target, SCHEDULE);
+    const text = JSON.stringify(def);
+    assert.ok(!/MCSMessages\/(resources|users)/.test(text), 'no deprecated detail route');
+    assert.ok(!/StudioApi(Agent|User)Daily/.test(text), 'no per-agent or per-user file');
+    const urls = allActions(def.actions).map(([, a]) => a.inputs?.parameters?.['request/url']).filter((u) => u?.startsWith('https://api.powerplatform.com'));
+    assert.deepEqual(urls.map((u) => u.split('?')[0]).sort(), [
+      'https://api.powerplatform.com/environmentmanagement/environments',
+      'https://api.powerplatform.com/licensing/allocationsByEnvironment',
+      'https://api.powerplatform.com/licensing/entitlements/MCSMessages',
+    ]);
+  }
+});
+
+test('studioFlowDefinition: environment names come from the environments call, which never stops the snapshot', () => {
   const actions = Object.fromEntries(allActions(studioFlowDefinition(USER, SCHEDULE).actions));
   assert.match(actions.Get_environments.inputs.parameters['request/url'], /\/environmentmanagement\/environments\?/);
-  assert.match(actions.Rows.inputs.select['Environment Name'], /variables\('EnvNames'\)/);
-  assert.equal(actions.Set_env_names.inputs.name, 'EnvNames');
-  assert.deepEqual(actions.Check_backfill.runAfter, { Set_env_names: ['Succeeded', 'Failed', 'Skipped', 'TimedOut'] }, 'no environment names never stops the run');
-});
-
-test('studioFlowDefinition: the first run reads about six months, then marks it done', () => {
-  const actions = Object.fromEntries(allActions(studioFlowDefinition(USER, SCHEDULE).actions));
-  const marker = `${ENDPOINT}/${FLOW_STATE_DIR}/${BACKFILL_MARKER}`;
-  assert.equal(actions.Check_backfill.inputs.parameters['request/method'], 'GET');
-  assert.equal(actions.Check_backfill.inputs.parameters['request/url'], marker);
-  const days = actions.Days.inputs.variables[0].value;
-  assert.match(days, new RegExp(`, ${STUDIO_FLOW_DAYS}, ${STUDIO_BACKFILL_DAYS}\\)$`));
-  assert.match(days, /401, 403/, 'a refused read is a sign-in problem, not a first run');
-  assert.equal(actions.For_each_day.foreach, "@range(1, variables('Days'))");
-  assert.deepEqual(actions.Mark_backfill_done.runAfter, { Any_agent_credits: ['Succeeded'] });
-  assert.deepEqual(actions.Mark_backfill_done.expression, {
-    and: [{ greater: ["@variables('Days')", STUDIO_FLOW_DAYS] }, { equals: ["@actions('For_each_day')?['status']", 'Succeeded'] }],
-  }, 'a refused or failed history read is retried in full next run, not marked done');
-  assert.equal(actions.Save_backfill_marker.inputs.parameters['request/url'], `${marker}?resource=file`);
-  assert.ok(!FLOW_STATE_DIR.startsWith(UPLOAD_DIR), 'the marker is outside the drop folder the router reads');
-});
-
-test('studioFlowDefinition: credits by user are best effort and never stop the entitlement', () => {
-  const actions = Object.fromEntries(allActions(studioFlowDefinition(USER, SCHEDULE).actions));
-  assert.equal(actions.Per_user_credits.type, 'Scope');
-  assert.deepEqual(actions.Per_user_credits.runAfter, { Mark_backfill_done: ['Succeeded', 'Failed', 'Skipped', 'TimedOut'] });
-  assert.deepEqual(actions.Get_entitlement.runAfter, { Per_user_credits: ['Succeeded', 'Failed', 'Skipped', 'TimedOut'] });
-  assert.match(actions.Check_users.inputs.parameters['request/url'], /\/licensing\/entitlements\/MCSMessages\/users\?/);
-  const url = actions.Get_user_credits.inputs.parameters['request/url'];
-  assert.match(url, /\/MCSMessages\/users\?api-version=2024-10-01&fromDate=@\{variables\('UserDay'\)\}/);
-  assert.match(url, /if\(empty\(variables\('UserToken'\)\), '', concat\('&continuationToken='/, 'the token is only sent when there is one');
-  assert.match(actions.With_user.inputs.where, /userId/);
-  assert.match(actions.Save_user_credits_path.inputs, /^StudioApiUserDaily_/);
-  // The entitlement is saved last, so the run's result is the entitlement's.
-  assert.equal(Object.keys(studioFlowDefinition(USER, SCHEDULE).actions).at(-1), 'Save_entitlement');
+  assert.match(actions.Find_environment.inputs.from, /body\('Get_environments'\)/);
+  assert.deepEqual(actions.Get_entitlement.runAfter, { Get_environments: ['Succeeded', 'Failed', 'Skipped', 'TimedOut'] });
 });
 
 test('studioFlowDefinition: as the app, Key Vault and the Power Platform API, writing block blobs', () => {
@@ -166,9 +140,7 @@ test('studioFlowDefinition: as the app, Key Vault and the Power Platform API, wr
   assertWellFormed(def);
   const actions = Object.fromEntries(allActions(def.actions));
   assert.deepEqual(connectorsUsed(def), [CONNECTORS.entra.name, CONNECTORS.keyVault.name].sort());
-  assert.equal(actions.Save_agent_credits.type, 'Http');
   assert.equal(actions.Save_entitlement.type, 'Http');
-  assert.equal(actions.Check_backfill.inputs.uri, `https://onelake.blob.fabric.microsoft.com/ws-guid/lh-guid/${FLOW_STATE_DIR}/${BACKFILL_MARKER}`);
   assert.deepEqual(actions.Get_environments.runAfter, { Get_client_secret: ['Succeeded'] });
   for (const [name, a] of allActions(def.actions)) if (a.type === 'Http') assert.ok(a.runtimeConfiguration?.secureData, `${name} hides its inputs`);
 });
@@ -270,7 +242,7 @@ test('nameByConnection: each action on an HTTP with Microsoft Entra ID connectio
     return names;
   };
   const studio = check(studioFlowDefinition(USER, SCHEDULE), USER, 'via_OneLake');
-  assert.ok(studio.has('Reset_token') && studio.has('Reset_user_token'));
+  assert.ok(studio.has('Get_entitlement_via_Power_Platform_API') && studio.has('Save_entitlement_create_via_OneLake'));
   const adls = { endpoint: 'https://acct.dfs.core.windows.net/landing' };
   check(studioFlowDefinition(adls, SCHEDULE), adls, 'via_Azure_Storage');
 });
@@ -285,14 +257,8 @@ test('the writer takes any DFS endpoint: an ADLS Gen2 container works too', () =
 
 test('the Studio flow saves to the drop folder, and the router lands its files in Files/landing/studio', () => {
   const actions = Object.fromEntries(allActions(studioFlowDefinition(USER, SCHEDULE).actions));
-  for (const save of ['Save_agent_credits', 'Save_user_credits', 'Save_entitlement']) {
-    assert.equal(actions[`${save}_create`].inputs.parameters['request/url'], `${ENDPOINT}/${UPLOAD_DIR}/@{outputs('${save}_path')}?resource=file`);
-  }
-  const files = {
-    studioAgentDaily: Object.keys(actions.Rows.inputs.select),
-    studioUserDaily: Object.keys(actions.User_page_rows.inputs.select),
-    studioEntitlement: Object.keys(actions.Entitlement_rows.inputs.variables[0].value[0]),
-  };
+  assert.equal(actions.Save_entitlement_create.inputs.parameters['request/url'], `${ENDPOINT}/${UPLOAD_DIR}/@{outputs('Save_entitlement_path')}?resource=file`);
+  const files = { studioEntitlement: Object.keys(actions.Entitlement_rows.inputs.variables[0].value[0]) };
   assert.equal(STUDIO_DIR, 'Files/landing/studio');
   for (const [kind, headers] of Object.entries(files)) {
     const d = detectSource(headers);
@@ -672,7 +638,7 @@ test('flowsSummary: short numbered steps for each connection; the private vault 
   assert.match(out, /3\. HTTP with Microsoft Entra ID \(preauthorized\), for the Power Platform API: Base Resource URL and Resource URI https:\/\/api\.powerplatform\.com\. Sign in as a Power Platform, Billing or Global administrator\. Its actions end in "via Power Platform API"\./);
   assert.match(out, /4\. .*for OneLake: Base Resource URL https:\/\/onelake\.dfs\.fabric\.microsoft\.com, Resource URI https:\/\/storage\.azure\.com\. Sign in as someone with Contributor or higher on Analytics\. Its actions end in "via OneLake"\./);
   assert.match(out, /5\. Save, then turn it on\./);
-  assert.match(out, /6\. To load about six months now rather than at its first daily run, click Run\. Or use ".*run", which offers to run it before the pipeline\./);
+  assert.match(out, /6\. To save the Copilot Studio entitlement now rather than at its first daily run, click Run\. Or use ".*run", which offers to run it before the pipeline\./);
   assert.match(out, /co-owner/);
   assert.doesNotMatch(out, /Key Vault|kv-private|trusted service|gateway/i);
 
@@ -733,32 +699,22 @@ function fakeFlowApi(o = {}) {
   return { api, calls };
 }
 
-/** A Fabric install with the Studio flow created in env-1. @param {Parameters<typeof fakeCtx>[0] & { marker?: boolean }} [o] */
+/** A Fabric install with the Studio flow created in env-1. @param {Parameters<typeof fakeCtx>[0]} [o] */
 function studioCtx(o = {}) {
-  const { marker, ...rest } = o;
-  /** @type {string[]} */
-  const looked = [];
-  const made = fakeCtx({
-    oneLake: {
-      /** @param {string} ws @param {string} lh @param {string} path */
-      exists: async (ws, lh, path) => {
-        looked.push(`${ws}/${lh}/${path}`);
-        return !!marker;
-      },
-    },
-    ...rest,
-  });
+  const made = fakeCtx(o);
   made.config.dataSources.studioCredits = 'api';
   made.config.uploads = { flowIds: { studio: 'flow-1' }, flowEnvironment: { url: 'https://org1.crm.dynamics.com', id: 'env-1', name: 'Default' } };
-  return { ...made, looked };
+  return made;
 }
+
+const SUCCEEDED_RUN = [{ name: 'run-done', properties: { status: 'Succeeded' } }];
 
 test('offerStudioRun: a flow that is off gets the steps to run it, or nothing when the summary covers it', async () => {
   const ui = fakeUi();
   const flow = fakeFlowApi({ state: 'Stopped' });
   const { ctx } = studioCtx({ ui: ui.ui, flow: flow.api });
   assert.equal(await offerStudioRun(ctx), 'off');
-  assert.match(ui.text(), new RegExp(`${STUDIO_FLOW_NAME} is off\\. To load about six months of Copilot Studio credits now:`));
+  assert.match(ui.text(), new RegExp(`${STUDIO_FLOW_NAME} is off\\. To save the Copilot Studio entitlement now:`));
   assert.match(ui.text(), /1\. Open https:\/\/make\.powerautomate\.com\/environments\/env-1\/flows/);
   assert.match(ui.text(), /2\. If it is off, sign in to its connections, save, and turn it on\./);
   assert.match(ui.text(), /3\. Click Run\./);
@@ -771,12 +727,11 @@ test('offerStudioRun: a flow that is off gets the steps to run it, or nothing wh
   assert.equal(quiet.text(), '');
 });
 
-test('offerStudioRun: nothing to offer once the backfill marker is in OneLake, or with no Studio flow', async () => {
+test('offerStudioRun: nothing to offer once a run has succeeded, or with no Studio flow', async () => {
   const ui = fakeUi();
-  const flow = fakeFlowApi();
-  const { ctx, looked } = studioCtx({ ui: ui.ui, flow: flow.api, marker: true });
+  const flow = fakeFlowApi({ runs: SUCCEEDED_RUN });
+  const { ctx } = studioCtx({ ui: ui.ui, flow: flow.api });
   assert.equal(await offerStudioRun(ctx, { pipelineNext: true }), 'done');
-  assert.deepEqual(looked, [`ws-1/lh-1/${FLOW_STATE_DIR}/${BACKFILL_MARKER}`]);
   assert.deepEqual(ui.asked, []);
   assert.ok(!flow.calls.some((x) => x.startsWith('runTrigger')));
 
@@ -796,11 +751,11 @@ test('offerStudioRun: runs the Daily trigger as the signed-in user and waits for
   const { ctx, sleeps } = studioCtx({ ui: ui.ui, flow: flow.api });
   assert.equal(await offerStudioRun(ctx, { pipelineNext: true }), 'ran');
   assert.equal(ui.asked.length, 1);
-  assert.match(ui.asked[0], new RegExp(`${STUDIO_FLOW_NAME} hasn't loaded its first six months of Copilot Studio credits yet\\. Run it now\\?`));
+  assert.match(ui.asked[0], new RegExp(`${STUDIO_FLOW_NAME} hasn't saved the Copilot Studio entitlement yet\\. Run it now\\?`));
   assert.ok(flow.calls.includes('runTrigger env-1 flow-1 Daily'));
   assert.ok(sleeps.length >= 1 && sleeps.every((ms) => ms === STUDIO_RUN_POLL_MS));
   assert.match(ui.text(), new RegExp(`Started ${STUDIO_FLOW_NAME}`));
-  assert.match(ui.text(), new RegExp(`${STUDIO_FLOW_NAME} loaded its first six months`));
+  assert.match(ui.text(), new RegExp(`${STUDIO_FLOW_NAME} saved the Copilot Studio entitlement`));
 
   // Without a pipeline to follow, the default is to start it and carry on.
   const quick = fakeFlowApi();
@@ -848,7 +803,7 @@ test('offerStudioRun: a trigger Power Automate turns down ends in the steps, nev
   const { ctx } = studioCtx({ ui: ui.ui, flow: flow.api });
   assert.equal(await offerStudioRun(ctx, { pipelineNext: true }), 'failed');
   assert.match(ui.text(), new RegExp(`${STUDIO_FLOW_NAME} can't run until it is turned on\\.`));
-  assert.match(ui.text(), /To load about six months of Copilot Studio credits now:/);
+  assert.match(ui.text(), /To save the Copilot Studio entitlement now:/);
   assert.match(ui.text(), /3\. Click Run\./);
 
   const other = fakeUi();
@@ -867,12 +822,11 @@ test('offerStudioRun: --yes never runs it; an older record finds its environment
   const { ctx } = studioCtx({ ui: yes.ui, flow: flow.api });
   assert.equal(await offerStudioRun(ctx, { pipelineNext: true }), 'skipped');
   assert.ok(!flow.calls.some((x) => x.startsWith('runTrigger')));
-  assert.match(yes.text(), /hasn't loaded its first six months yet\. Run it in Power Automate, or run this without --yes/);
+  assert.match(yes.text(), /hasn't run yet\. Run it in Power Automate, or run this without --yes/);
 
-  const older = fakeFlowApi();
+  const older = fakeFlowApi({ runs: SUCCEEDED_RUN });
   const { ctx: ctx2, config: c2, saves } = studioCtx({
     flow: older.api,
-    marker: true,
     discovery: { instances: async () => [{ Url: 'https://org1.crm.dynamics.com/', EnvironmentId: 'env-found' }] },
   });
   delete c2.uploads.flowEnvironment?.id;

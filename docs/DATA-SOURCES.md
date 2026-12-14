@@ -382,11 +382,14 @@ treat `ServiceName` as an open list — Consumption Central groups by whatever v
 > [`Ingest_Studio_Consumption.ipynb`](../2.%20Fabric/notebooks/Ingest_Studio_Consumption.ipynb) and the
 > flows in the archived, unsupported
 > [Power Automate + Dataverse](../archive/4.%20Power%20Automate%20%2B%20Dataverse/README.md) route.
-> [`Ingest_Studio.ipynb`](../2.%20Fabric/notebooks/Ingest_Studio.ipynb) can also read the daily files
-> the installer's [Copilot Studio credits flow](../installer/README.md#copilot-studio-credits-flow)
-> saves from it (`READ_API_FILES`, off by default; the installer turns it on with the flow). Each run
-> replaces the days and months those files cover, one Delta commit per table, so a failed write leaves
-> its table as it was, and older days keep their rows.
+> Microsoft has since deprecated this route and its `/users` sibling, and both now refuse even a
+> Global administrator (403). The installer's
+> [Copilot Studio credits flow](../installer/README.md#copilot-studio-credits-flow) no longer calls
+> them: it saves only the tenant entitlement and each environment's allocation. Daily files earlier
+> versions saved (`StudioApiAgentDaily_*.csv`, `StudioApiUserDaily_*.csv`) are still read by
+> [`Ingest_Studio.ipynb`](../2.%20Fabric/notebooks/Ingest_Studio.ipynb) with `READ_API_FILES` on.
+> Each run replaces the days and months those files cover, one Delta commit per table, so a failed
+> write leaves its table as it was, and older days keep their rows.
 >
 > **Preview usage reports (opt in).** The installer's
 > [reports API preview](../installer/README.md#copilot-studio-usage-reports-preview) adds daily
@@ -397,8 +400,8 @@ treat `ServiceName` as an open list — Consumption Central groups by whatever v
 > displayed by the existing report. The second provides prepaid and PAYG consumption by environment,
 > but has no product field to isolate Studio. Those classifications are different, can use different
 > dates and need not reconcile. Non-billed credits do not reveal the reason they
-> were not billed. The reports have no per-user rows; the old flow and optional per-user CSV
-> remain. Manual exports win on their covered scope. This public-preview route requires a
+> were not billed. The reports have no per-user rows: per-user credits come only from the PPAC
+> Users CSV export. Manual exports win on their covered scope. This public-preview route requires a
 > delegated Global, Power Platform or Dynamics 365 administrator, is unavailable in sovereign
 > clouds, and requires Power Automate Premium. Generation, download, paired OneLake publication
 > and Fabric ingestion have been tenant-validated, including a valid empty billing report.
@@ -406,14 +409,11 @@ treat `ServiceName` as an open list — Consumption Central groups by whatever v
 > existing Studio page visuals do not display those tables. Service semantic-model refresh and
 > rendered live report validation remain outstanding.
 >
-> **The per-user grain has no documented API.** The installer's flow also reads credits per user from
-> a licensing API route that isn't documented (`/licensing/entitlements/MCSMessages/users`) and saves
-> them as `StudioApiUserDaily_*.csv`. That's best effort: when the route fails, the flow skips it.
-> `Ingest_Studio` reads those files only with `READ_API_FILES` on, and looks up each user's UPN in
-> Microsoft Graph, because the API names users by Entra object ID. Everywhere else, including Local
-> CSV, Viva Direct and Fabric without the flow, the per-user page still needs the manual
-> `StudioPerUser.csv` export. Even with the flow, only the export carries the user's email as PPAC
-> shows it and the M365 Copilot licence flag.
+> **The per-user grain has no supported API.** Neither the entitlement flow nor the usage reports
+> preview has per-user credits; the undocumented `/licensing/entitlements/MCSMessages/users` route
+> earlier flows read is deprecated. The per-user page needs the manual `StudioPerUser.csv` (PPAC
+> Users) export on every route. `Ingest_Studio` still reads `StudioApiUserDaily_*.csv` files earlier
+> flows saved, with `READ_API_FILES` on, and looks up each user's UPN in Microsoft Graph.
 >
 > If you cannot find the export and do not want the API, skip it — the Studio pages stay empty and the
 > other two products are unaffected.

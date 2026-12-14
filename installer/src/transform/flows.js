@@ -11,25 +11,17 @@
  * Where storage takes no public traffic, they can write to a SharePoint folder through the
  * SharePoint connector instead.
  */
-import { FLOWS_DIR, PRODUCT_NAME } from '../product.js';
+import { PRODUCT_NAME } from '../product.js';
 import { STUDIO_DIR, UPLOAD_DIR } from '../uploads.js';
 
 export const STUDIO_FLOW_NAME = `${PRODUCT_NAME} - Copilot Studio credits`;
 export const STUDIO_REPORTS_FLOW_NAME = `${PRODUCT_NAME} - Copilot Studio credit reports (preview)`;
 export const STUDIO_REPORTS_DAYS = 14;
-/** Days of credits each Studio flow run restates; the licensing API revises recent days. */
-export const STUDIO_FLOW_DAYS = 10;
-/** Days the first Studio flow run reads. The licensing API has kept about six months in practice. */
-export const STUDIO_BACKFILL_DAYS = 180;
 /** The Power Platform API, read as the flow's owner. Its licensing routes take delegated sign-ins only. */
 export const PPAPI = 'https://api.powerplatform.com';
 /** OneLake's ADLS Gen2 (DFS) endpoint, and the resource its tokens are for. */
 export const ONELAKE_DFS = 'https://onelake.dfs.fabric.microsoft.com';
 export const STORAGE_RESOURCE = 'https://storage.azure.com';
-/** Where the flows keep their own state, outside the folders the pipeline reads. */
-export const FLOW_STATE_DIR = FLOWS_DIR;
-/** Written once the Studio flow's first run has read the full history. */
-export const BACKFILL_MARKER = 'studio_backfill_done';
 const LICENSING_VERSION = '2024-10-01';
 const STORAGE_VERSION = '2023-11-03';
 
@@ -103,9 +95,6 @@ export function nameByConnection(def, t) {
   return rename(def);
 }
 
-/** An empty string the designer accepts: it refuses to save a Set variable with no value. */
-const EMPTY_STRING = "@string('')";
-
 /**
  * Where and how a flow writes.
  * @typedef {object} FlowTarget
@@ -113,7 +102,6 @@ const EMPTY_STRING = "@string('')";
  * @property {string} endpoint  DFS base, e.g. https://onelake.dfs.fabric.microsoft.com/{workspace}/{lakehouse}
  *   or https://{account}.dfs.core.windows.net/{container}. GUIDs for OneLake: it rejects a mix of a GUID and a name.
  * @property {string} [dropDir]  The drop folder under the endpoint. Default the Lakehouse's.
- * @property {string} [stateDir]  Where the flow keeps its state. Default {@link FLOW_STATE_DIR}.
  * @property {{ siteUrl: string, folder: string }} [sharePoint]  Write to this SharePoint folder (its
  *   server-relative path, e.g. /sites/Analytics/Shared Documents/Consumption Central) instead of the endpoint. User identity only.
  * @property {string} [tenantId]  The app identity's tenant, app and Key Vault secret.
@@ -259,49 +247,6 @@ function saveFile(t, name, dir, fileName, body, runAfter, contentType = 'text/cs
       },
     },
   };
-}
-
-/**
- * Reads a file under the endpoint; the action fails when it isn't there.
- * @param {FlowTarget} t
- * @param {string} path
- */
-function readFile(t, path) {
-  if (t.sharePoint) return sharePointCall(t, 'GetFileContentByPath', { path: sharePointFolder(t, path), inferContentType: false });
-  if (asApp(t)) {
-    return {
-      type: 'Http',
-      inputs: { method: 'GET', uri: `${blobOf(t.endpoint)}/${path}`, headers: { 'x-ms-version': STORAGE_VERSION }, authentication: appAuth(t) },
-      runtimeConfiguration: SECURE_INPUTS,
-    };
-  }
-  return storageCall('GET', `${t.endpoint}/${path}`);
-}
-
-/**
- * Creates an empty file under the endpoint.
- * @param {FlowTarget} t
- * @param {string} path
- */
-function touchFile(t, path) {
-  if (t.sharePoint) {
-    const at = path.lastIndexOf('/');
-    return sharePointCall(t, 'CreateFile', { folderPath: sharePointFolder(t, path.slice(0, at)), name: path.slice(at + 1), body: '' });
-  }
-  if (asApp(t)) {
-    return {
-      type: 'Http',
-      inputs: {
-        method: 'PUT',
-        uri: `${blobOf(t.endpoint)}/${path}`,
-        headers: { 'x-ms-version': STORAGE_VERSION, 'x-ms-blob-type': 'BlockBlob' },
-        body: '',
-        authentication: appAuth(t),
-      },
-      runtimeConfiguration: SECURE_INPUTS,
-    };
-  }
-  return storageCall('PUT', `${t.endpoint}/${path}?resource=file`);
 }
 
 /**
@@ -524,30 +469,17 @@ export function hourBefore(time) {
   return { hours: [(h + 23) % 24], minutes: [m] };
 }
 
-/** The next continuation token from a licensing page, or 'done'. Both casings and envelopes are seen. @param {string} page */
-const nextToken = (page) => {
-  const token = `coalesce(${page}?['continuationtoken'], ${page}?['continuationToken'], ${page}?['value']?[0]?['continuationToken'], '')`;
-  return `@{if(empty(${token}), 'done', ${token})}`;
-};
-
-/** A JSON string literal for an expression, escaped: `"..."`. @param {string} expr */
-const jsonString = (expr) => `substring(string(createArray(${expr})), 1, sub(length(string(createArray(${expr}))), 2))`;
-
 /**
- * Reads Copilot Studio credits from the Power Platform licensing API once a day and drops CSVs the
- * router recognises: credits by agent and day, credits by user and day (best effort: the route is
- * newer), and the tenant entitlement with each environment's allocation. The first run reads about
- * six months; later runs restate the last ten days. The notebook turns them into the same tables
- * as the exports.
+ * Reads the Copilot Studio entitlement from the Power Platform licensing API once a day and drops a
+ * CSV the router recognises: the tenant's entitled and consumed credits, with each environment's
+ * allocation. Credits by agent and by user are not read: Microsoft deprecated those licensing routes
+ * and they refuse even a Global administrator. Per-agent and per-environment detail comes from the
+ * reports preview (`studioCredits=reports`); per-user detail only from the admin center export.
  * @param {FlowTarget} t
  * @param {{ time: string, timeZone: string }} schedule  The pipeline's, as HH:mm and a Windows time zone.
  */
 export function studioFlowDefinition(t, schedule) {
   const v = `api-version=${LICENSING_VERSION}`;
-  const page = "body('Get_agent_credits')";
-  const resources = `coalesce(${page}?['value']?[0]?['resources'], ${page}?['value'], json('[]'))`;
-  const userPage = "body('Get_user_credits')";
-  const users = `coalesce(${userPage}?['value']?[0]?['users'], ${userPage}?['value'], json('[]'))`;
   // The allocations route returns a bare array; selecting ['value'] on an array fails the whole
   // expression, so the body is wrapped as text first and either shape reads as one list.
   const allocText = "string(coalesce(body('Get_allocations'), ''))";
@@ -557,19 +489,8 @@ export function studioFlowDefinition(t, schedule) {
   const env = "items('For_each_environment')";
   const envName = `first(body('Find_environment'))`;
   const stamp = "@{utcNow('yyyyMMddHHmmss')}";
-  const stateDir = t.stateDir ?? FLOW_STATE_DIR;
   const dropDir = t.dropDir ?? UPLOAD_DIR;
-  const marker = `${stateDir}/${BACKFILL_MARKER}`;
-  /** @param {string} name @param {'array' | 'string' | 'object'} type @param {any} value @param {string} [after] */
-  const init = (name, type, value, after) => ({
-    type: 'InitializeVariable',
-    runAfter: after ? { [after]: ['Succeeded'] } : {},
-    inputs: { variables: [{ name, type, value }] },
-  });
-  const secret = secretStep(t, { Env_names: ['Succeeded'] });
-  // Environment GUID -> display name, so each agent row carries its environment's name.
-  const envKey = "toLower(last(split(coalesce(item()?['id'], item()?['name'], ''), '/')))";
-  const envDisplay = "coalesce(item()?['displayName'], item()?['properties']?['displayName'], '')";
+  const secret = secretStep(t, {});
   return {
     $schema: SCHEMA,
     contentVersion: '1.0.0.0',
@@ -581,219 +502,10 @@ export function studioFlowDefinition(t, schedule) {
       },
     },
     actions: {
-      Agent_rows: init('AgentRows', 'array', []),
-      Token: init('Token', 'string', '', 'Agent_rows'),
-      Day: init('Day', 'string', '', 'Token'),
-      User_rows: init('UserRows', 'array', [], 'Day'),
-      User_token: init('UserToken', 'string', '', 'User_rows'),
-      User_day: init('UserDay', 'string', '', 'User_token'),
-      Env_names: init('EnvNames', 'object', {}, 'User_day'),
       ...secret.actions,
+      // Only for environment names: the snapshot is still saved without them.
       Get_environments: { ...ppApi(`/environmentmanagement/environments?${v}`), runAfter: secret.next },
-      Env_pairs: {
-        type: 'Select',
-        runAfter: { Get_environments: ['Succeeded'] },
-        inputs: { from: `@coalesce(${envs}?['value'], json('[]'))`, select: `@concat(${jsonString(envKey)}, ':', ${jsonString(envDisplay)})` },
-      },
-      Set_env_names: {
-        type: 'SetVariable',
-        runAfter: { Env_pairs: ['Succeeded'] },
-        inputs: { name: 'EnvNames', value: "@json(concat('{', join(body('Env_pairs'), ','), '}'))" },
-      },
-      // Missing on the first run, so that run reads the full history.
-      Check_backfill: { ...readFile(t, marker), runAfter: { Set_env_names: ANY } },
-      Days: {
-        type: 'InitializeVariable',
-        runAfter: { Check_backfill: ['Succeeded', 'Failed', 'TimedOut'] },
-        inputs: {
-          variables: [
-            {
-              name: 'Days',
-              type: 'integer',
-              // A refused read (401, 403) is a sign-in problem, not a first run: don't re-read six months.
-              value: `@if(or(equals(actions('Check_backfill')?['status'], 'Succeeded'), contains(createArray(401, 403), outputs('Check_backfill')?['statusCode'])), ${STUDIO_FLOW_DAYS}, ${STUDIO_BACKFILL_DAYS})`,
-            },
-          ],
-        },
-      },
-      // One day per call keeps the daily grain; pages of 5,000 stay stable on busy days.
-      For_each_day: {
-        type: 'Foreach',
-        runAfter: { Days: ['Succeeded'] },
-        foreach: "@range(1, variables('Days'))",
-        runtimeConfiguration: { concurrency: { repetitions: 1 } },
-        actions: {
-          Set_day: {
-            type: 'SetVariable',
-            runAfter: {},
-            inputs: { name: 'Day', value: "@{formatDateTime(addDays(utcNow(), mul(-1, items('For_each_day'))), 'yyyy-MM-dd')}" },
-          },
-          Reset_token: { type: 'SetVariable', runAfter: { Set_day: ['Succeeded'] }, inputs: { name: 'Token', value: EMPTY_STRING } },
-          Each_page: {
-            type: 'Until',
-            runAfter: { Reset_token: ['Succeeded'] },
-            expression: "@equals(variables('Token'), 'done')",
-            limit: { count: 50, timeout: 'PT1H' },
-            actions: {
-              Get_agent_credits: {
-                ...ppApi(
-                  `/licensing/entitlements/MCSMessages/resources?${v}&fromDate=@{variables('Day')}&toDate=@{variables('Day')}&pageSize=5000&includeFields=users%2Ctags%2CasOfDate&continuationtoken=@{encodeUriComponent(variables('Token'))}`,
-                ),
-                runAfter: {},
-              },
-              Rows: {
-                type: 'Select',
-                runAfter: { Get_agent_credits: ['Succeeded'] },
-                inputs: {
-                  from: `@${resources}`,
-                  select: {
-                    'Usage Date': "@variables('Day')",
-                    'Agent Id': "@item()?['resourceId']",
-                    'Agent Name': "@item()?['metadata']?['ResourceName']",
-                    'Environment Id': "@item()?['environmentId']",
-                    'Environment Name': "@coalesce(variables('EnvNames')?[toLower(coalesce(item()?['environmentId'], ''))], '')",
-                    'Billed credit': "@item()?['consumed']",
-                    'Non-billed credit': "@item()?['metadata']?['NonBillableQuantity']",
-                    Users: "@item()?['metadata']?['Users']",
-                    Channel: "@item()?['metadata']?['ChannelId']",
-                    Feature: "@item()?['metadata']?['FeatureName']",
-                    'LLM Model': "@item()?['metadata']?['LLMModel']",
-                    'Tool Used': "@item()?['metadata']?['ToolInvoked']",
-                    'Knowledge Sources': "@item()?['metadata']?['KnowledgeSources']",
-                    Unit: "@item()?['unit']",
-                  },
-                },
-              },
-              Add_rows: {
-                type: 'Compose',
-                runAfter: { Rows: ['Succeeded'] },
-                inputs: "@union(variables('AgentRows'), body('Rows'))",
-              },
-              Keep_rows: { type: 'SetVariable', runAfter: { Add_rows: ['Succeeded'] }, inputs: { name: 'AgentRows', value: "@outputs('Add_rows')" } },
-              Next_page: { type: 'SetVariable', runAfter: { Keep_rows: ['Succeeded'] }, inputs: { name: 'Token', value: nextToken(page) } },
-              // A day that fails ends that day's paging; the others still run.
-              Stop_paging: {
-                type: 'SetVariable',
-                runAfter: { Get_agent_credits: ['Failed', 'TimedOut'] },
-                inputs: { name: 'Token', value: 'done' },
-              },
-            },
-          },
-        },
-      },
-      Agent_CSV: {
-        type: 'Table',
-        runAfter: { For_each_day: ANY },
-        inputs: { from: "@variables('AgentRows')", format: 'CSV' },
-      },
-      Any_agent_credits: {
-        type: 'If',
-        runAfter: { Agent_CSV: ['Succeeded'] },
-        expression: { greater: ["@length(variables('AgentRows'))", 0] },
-        actions: saveFile(t, 'Save_agent_credits', dropDir, `StudioApiAgentDaily_${stamp}.csv`, "@body('Agent_CSV')", {}),
-        else: { actions: {} },
-      },
-      // Once the history is saved, later runs read ten days. A refused read (every day failing) is
-      // not a finished backfill, so the next run tries the full history again.
-      Mark_backfill_done: {
-        type: 'If',
-        runAfter: { Any_agent_credits: ['Succeeded'] },
-        expression: {
-          and: [
-            { greater: ["@variables('Days')", STUDIO_FLOW_DAYS] },
-            { equals: ["@actions('For_each_day')?['status']", 'Succeeded'] },
-          ],
-        },
-        actions: { Save_backfill_marker: { ...touchFile(t, marker), runAfter: {} } },
-        else: { actions: {} },
-      },
-      // Credits by user. The route is newer than the others, so it is best effort: when it isn't
-      // there, this scope fails and the entitlement is still read and saved.
-      Per_user_credits: {
-        type: 'Scope',
-        runAfter: { Mark_backfill_done: ANY },
-        actions: {
-          Check_users: {
-            ...ppApi(`/licensing/entitlements/MCSMessages/users?${v}&fromDate=@{formatDateTime(addDays(utcNow(), -1), 'yyyy-MM-dd')}&toDate=@{formatDateTime(addDays(utcNow(), -1), 'yyyy-MM-dd')}&pageSize=1`),
-            runAfter: {},
-          },
-          For_each_user_day: {
-            type: 'Foreach',
-            runAfter: { Check_users: ['Succeeded'] },
-            foreach: "@range(1, variables('Days'))",
-            runtimeConfiguration: { concurrency: { repetitions: 1 } },
-            actions: {
-              Set_user_day: {
-                type: 'SetVariable',
-                runAfter: {},
-                inputs: { name: 'UserDay', value: "@{formatDateTime(addDays(utcNow(), mul(-1, items('For_each_user_day'))), 'yyyy-MM-dd')}" },
-              },
-              Reset_user_token: { type: 'SetVariable', runAfter: { Set_user_day: ['Succeeded'] }, inputs: { name: 'UserToken', value: EMPTY_STRING } },
-              Each_user_page: {
-                type: 'Until',
-                runAfter: { Reset_user_token: ['Succeeded'] },
-                expression: "@equals(variables('UserToken'), 'done')",
-                limit: { count: 50, timeout: 'PT1H' },
-                actions: {
-                  Get_user_credits: {
-                    ...ppApi(
-                      `/licensing/entitlements/MCSMessages/users?${v}&fromDate=@{variables('UserDay')}&toDate=@{variables('UserDay')}&pageSize=5000@{if(empty(variables('UserToken')), '', concat('&continuationToken=', encodeUriComponent(variables('UserToken'))))}`,
-                    ),
-                    runAfter: {},
-                  },
-                  // A row with no user would add up other people's credits under nobody.
-                  With_user: {
-                    type: 'Query',
-                    runAfter: { Get_user_credits: ['Succeeded'] },
-                    inputs: { from: `@${users}`, where: "@not(empty(coalesce(item()?['userId'], '')))" },
-                  },
-                  User_page_rows: {
-                    type: 'Select',
-                    runAfter: { With_user: ['Succeeded'] },
-                    inputs: {
-                      from: "@body('With_user')",
-                      select: {
-                        'Usage Date': "@variables('UserDay')",
-                        'User Id': "@item()?['userId']",
-                        'Environment Id': "@item()?['environmentId']",
-                        'Agent Id': "@item()?['resourceId']",
-                        'Billed credit': "@item()?['consumed']",
-                        'Non-billed credit': "@item()?['metadata']?['NonBillableQuantity']",
-                        Unit: "@item()?['unit']",
-                      },
-                    },
-                  },
-                  Add_user_rows: {
-                    type: 'Compose',
-                    runAfter: { User_page_rows: ['Succeeded'] },
-                    inputs: "@union(variables('UserRows'), body('User_page_rows'))",
-                  },
-                  Keep_user_rows: { type: 'SetVariable', runAfter: { Add_user_rows: ['Succeeded'] }, inputs: { name: 'UserRows', value: "@outputs('Add_user_rows')" } },
-                  Next_user_page: { type: 'SetVariable', runAfter: { Keep_user_rows: ['Succeeded'] }, inputs: { name: 'UserToken', value: nextToken(userPage) } },
-                  Stop_user_paging: {
-                    type: 'SetVariable',
-                    runAfter: { Get_user_credits: ['Failed', 'TimedOut'] },
-                    inputs: { name: 'UserToken', value: 'done' },
-                  },
-                },
-              },
-            },
-          },
-          User_CSV: {
-            type: 'Table',
-            runAfter: { For_each_user_day: ANY },
-            inputs: { from: "@variables('UserRows')", format: 'CSV' },
-          },
-          Any_user_credits: {
-            type: 'If',
-            runAfter: { User_CSV: ['Succeeded'] },
-            expression: { greater: ["@length(variables('UserRows'))", 0] },
-            actions: saveFile(t, 'Save_user_credits', dropDir, `StudioApiUserDaily_${stamp}.csv`, "@body('User_CSV')", {}),
-            else: { actions: {} },
-          },
-        },
-      },
-      Get_entitlement: { ...ppApi(`/licensing/entitlements/MCSMessages?${v}`), runAfter: { Per_user_credits: ANY } },
+      Get_entitlement: { ...ppApi(`/licensing/entitlements/MCSMessages?${v}`), runAfter: { Get_environments: ANY } },
       // Without the tenant entitlement there is no snapshot: zeros would read as all pay-as-you-go.
       Get_allocations: { ...ppApi(`/licensing/allocationsByEnvironment?${v}`), runAfter: { Get_entitlement: ['Succeeded'] } },
       Entitlement_rows: {
