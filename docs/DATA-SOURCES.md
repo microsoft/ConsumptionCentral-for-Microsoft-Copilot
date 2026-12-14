@@ -67,10 +67,13 @@ Viva's `viva_spending_policy` first and then `copilot_cost_policy`; where both l
 Viva's row wins. The Local CSV collector doesn't write policies.
 
 The notebook also writes `cowork_policy_members`: who each enabled Cowork policy covers, as
-DataHub reads it, replaced whole each run. Full membership needs
-`CopilotCostManagement-Assignment.Read.All`, `GroupMember.Read.All` and `User.Read.All`, which the
-installer doesn't request. Without them, each user with Cowork credits gets the policy their Cowork
-balance names, which `CopilotCostManagement.Read.All` covers. In the model, a Graph-backed Cowork
+DataHub reads it, replaced whole each run. Full membership also needs `GroupMember.Read.All` and
+`User.Read.All` (the assigned groups themselves are read as `assignedGroups/$ref`, which
+`CopilotCostManagement.Read.All` covers); the installer doesn't request them. To add them, open the
+app registration in Entra, choose **API permissions** > **Add a permission** > **Microsoft Graph** >
+**Application permissions**, add both, then **Grant admin consent**. Without them, each user with
+Cowork credits gets the policy their Cowork balance names, which `CopilotCostManagement.Read.All`
+covers, and `member_count` stays empty because those users aren't the full membership. In the model, a Graph-backed Cowork
 week with no Viva policy takes the user's primary policy from this table, so the Cowork seat roster
 gets the policy's per-user limit and the Cowork Optimization limit cards fill from API data. A
 policy with only a plan limit has no per-user limit, so its users' allowance stays empty.

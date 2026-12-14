@@ -603,11 +603,13 @@ rows. The installer's model reads it into **SpendingPolicy** (and `VivaPolicyLoo
 
 **One row per user and enabled Cowork spending policy**, replaced whole each run; the columns match
 DataHub's `cowork_policy_members`. Membership (`source` = `api`) comes from each selected-groups
-policy's `assignedGroups` and their transitive user members, or every enabled member user for an
-all-users policy. It needs `CopilotCostManagement-Assignment.Read.All`, `GroupMember.Read.All` and
-`User.Read.All`, which the installer doesn't request. Without them, or for a user with Cowork credits
-whom membership didn't cover, the user's Cowork balance names their policy (`source` = `balance`);
-`CopilotCostManagement.Read.All` covers that read. When Graph refuses both, the table keeps its rows.
+policy's assigned groups (read as `assignedGroups/$ref`, which `CopilotCostManagement.Read.All`
+covers) and their transitive user members, or every enabled member user for an all-users policy.
+Membership also needs `GroupMember.Read.All` and `User.Read.All`, which the installer doesn't
+request. Without them, or for a user with Cowork credits whom membership didn't cover, the user's
+Cowork balance names their policy (`source` = `balance`); `CopilotCostManagement.Read.All` covers
+that read. `member_count` is filled only when membership was read, so balance rows, which cover only
+users with credits, never look like a complete member list. When Graph refuses both, the table keeps its rows.
 The installer's model gives a Graph-backed Cowork week with no Viva policy the user's primary policy,
 so the seat roster gets that policy's per-user limit; Viva's policy, where present, wins.
 

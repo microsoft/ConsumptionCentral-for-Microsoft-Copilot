@@ -294,8 +294,9 @@ class MembersClient:
         for part, status in self.fail.items():
             if part in url:
                 raise collector.GraphStatusError(status)
-        if url.endswith("/p-groups/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups"):
-            return {"value": [{"id": GROUP.upper()}, {"id": GONE}]}
+        if url.endswith("/p-groups/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups/$ref"):
+            return {"value": [{"@odata.id": f"https://graph.microsoft.com/beta/groups/{GROUP.upper()}"},
+                              {"@odata.id": f"https://graph.microsoft.com/beta/groups/{GONE}"}]}
         if f"/groups/{GONE}/" in url:
             raise collector.GraphStatusError(404)
         if f"/groups/{GROUP}/transitiveMembers" in url:
@@ -367,7 +368,7 @@ class PolicyMemberTests(unittest.TestCase):
                          ["p-groups"])
 
     def test_refused_membership_falls_back_to_cowork_balances(self):
-        for part, permission in (("/assignedGroups", "CopilotCostManagement-Assignment.Read.All"),
+        for part, permission in (("/assignedGroups", "CopilotCostManagement.Read.All"),
                                  ("/transitiveMembers", "GroupMember.Read.All"), ("/v1.0/users?", "User.Read.All")):
             client, policies = MembersClient({part: 403}), self.policies()
             with self.subTest(part=part), redirect_stdout(io.StringIO()) as output:
@@ -391,6 +392,15 @@ class PolicyMemberTests(unittest.TestCase):
             with self.subTest(part=part), redirect_stdout(io.StringIO()), self.assertRaises(collector.GraphStatusError):
                 collector.policy_members(MembersClient({part: 503}), self.policies(), [usage(USER_D, "cowork")],
                                          self.TODAY)
+
+    def test_an_assigned_group_reference_must_name_a_group(self):
+        for link in ("https://graph.microsoft.com/beta/groups/not-a-guid", "https://graph.microsoft.com/beta/users/" + USER_A, None):
+            client = MembersClient()
+            original = client.get
+            client.get = lambda url, link=link: ({"value": [{"@odata.id": link}]} if url.endswith("/$ref") else original(url))
+            client.client.get = client.get
+            with self.subTest(link=link), self.assertRaises(CollectionError):
+                collector.policy_members(client, self.policies(), [], self.TODAY)
 
     def test_member_lists_are_allowed_graph_urls(self):
         for url in (collector.GRAPH + "/v1.0/users?%24top=999", collector.GRAPH + f"/v1.0/groups/{GROUP}/transitiveMembers"):

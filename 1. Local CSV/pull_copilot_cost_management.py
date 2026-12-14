@@ -397,7 +397,7 @@ MEMBERS_TABLE = "cowork_policy_members"
 # the Cowork policy Graph reports for a user with Cowork credits that membership didn't cover.
 MEMBER_COLUMNS = ["user_id", "user_principal_name", "spending_policy_id", "group_id", "source",
                   "is_primary", "first_seen_date", "last_seen_date", "is_current"]
-MEMBER_PERMISSIONS = {"assigned groups": "CopilotCostManagement-Assignment.Read.All",
+MEMBER_PERMISSIONS = {"assigned groups": "CopilotCostManagement-Assignment.Read.All or CopilotCostManagement.Read.All",
                       "group members": "GroupMember.Read.All", "users": "User.Read.All"}
 BALANCE_PERMISSION = "CopilotCostManagement-UserData.Read.All or CopilotCostManagement.Read.All"
 BALANCE_LOOKUPS = 5000
@@ -440,12 +440,16 @@ def cowork_memberships(client, policies):
             elif row["audience_type"] == "selectedGroups":
                 step = "assigned groups"
                 assigned = set()
+                # $ref gives the group IDs with the Cost Management permission alone; the plain list
+                # returns group objects, which also needs a directory permission.
                 for item in client.list(ROOT + "/spendingPolicies/" + quote(policy, safe="")
-                                        + "/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups"):
-                    group = optional_text(item.get("id")) if isinstance(item, dict) else None
-                    if group is None:
-                        raise CollectionError("Invalid Graph assigned group record")
-                    assigned.add(group.lower())
+                                        + "/microsoft.graph.selectedGroupsSpendingPolicy/assignedGroups/$ref"):
+                    link = optional_text(item.get("@odata.id")) if isinstance(item, dict) else None
+                    try:
+                        group = str(UUID(urlsplit(link).path.rsplit("/groups/", 1)[1]))
+                    except (AttributeError, IndexError, TypeError, ValueError) as exc:
+                        raise CollectionError("Invalid Graph assigned group reference") from exc
+                    assigned.add(group)
                 found = {}
                 step = "group members"
                 for group in sorted(assigned):
