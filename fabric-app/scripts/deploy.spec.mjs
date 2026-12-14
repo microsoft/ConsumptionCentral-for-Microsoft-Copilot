@@ -403,7 +403,7 @@ describe("variantRayfinYml", () => {
             if (failure === "network") {
                 const error = new TypeError("fetch failed: private-token-and-url");
                 error.cause = { code: "UND_ERR_CONNECT_TIMEOUT", message: "private-token-and-url" };
-                fetch.mockRejectedValueOnce(error);
+                fetch.mockRejectedValueOnce(error).mockRejectedValueOnce(error);
             } else if (typeof failure === "number") {
                 fetch.mockResolvedValueOnce({ ok: false, status: failure });
             } else {
@@ -428,13 +428,29 @@ describe("variantRayfinYml", () => {
             expect(error.message).not.toContain("Nothing was deployed");
             if (failure === "network") expect(error.message).toContain("UND_ERR_CONNECT_TIMEOUT");
             if (typeof failure === "number") expect(error.message).toContain(`HTTP ${failure}`);
-            expect(fetch).toHaveBeenCalledTimes(2);
+            expect(fetch).toHaveBeenCalledTimes(failure === "network" ? 3 : 2);
             expect(f.dependencies.runRayfin).toHaveBeenCalledOnce();
             expect(existsSync(f.output)).toBe(false);
             const store = join(f.root, "rayfin", ".variants", deploymentIdentity("cc", APP_NAME, WORKSPACE).stateKey);
             expect(error.message).toContain(join(store, ".deployments.json"));
             expect(json(join(store, ".deployments.json"))).toEqual(f.registry);
             expect(read(join(store, ".env"))).toBe("new private environment");
+            f.expectRestored();
+        });
+
+        it("retries a reset readback once on a fresh connection and completes", async () => {
+            const f = fixture();
+            delete f.dependencies.listItems;
+            const reset = new TypeError("fetch failed: private-token-and-url");
+            reset.cause = { code: "ECONNRESET" };
+            const fetch = vi.spyOn(globalThis, "fetch")
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ value: [] }) })
+                .mockRejectedValueOnce(reset)
+                .mockResolvedValueOnce({ ok: true, json: async () => ({ value: [app] }) });
+            expect(await deployApp(f.options, f.dependencies)).toBe(0);
+            expect(fetch).toHaveBeenCalledTimes(3);
+            expect(f.dependencies.runRayfin).toHaveBeenCalledOnce();
+            expect(json(f.output)).toMatchObject({ status: "completed", appId: ITEM });
             f.expectRestored();
         });
 
