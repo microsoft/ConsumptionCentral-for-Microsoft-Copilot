@@ -1,10 +1,37 @@
 // @ts-check
+import { AZURE_NOTE_MEASURE, AZURE_NOTE_TABLE } from './api-empty-states.js';
 import { STUDIO_SNAPSHOT_COLUMNS, STUDIO_SNAPSHOT_TABLE } from './studio-snapshot.js';
 
 export const API_PAGE = 'api-source-data';
 export const API_DETAIL_PAGE = 'api-resource-billing';
 /** The API pages go just before this template page, or last when the template has none. */
 export const API_PAGES_BEFORE = 'how-to-read';
+/** The card on the Azure Capacity & Health page that says why it's empty. */
+export const AZURE_NOTE_PATH = 'definition/pages/azure-capacity-health/visuals/api_azure_source_note/visual.json';
+
+/**
+ * A note card bound to AzureDeploymentHealth[Azure Health Source Note], styled like the template's
+ * GitHub basis note when the template has it.
+ * @param {import('./report.js').ReportParts} parts
+ * @param {string} schema
+ */
+function azureNoteCard(parts, schema) {
+  const style = parts.find((p) => p.path === 'definition/pages/ghcp-consumption/visuals/gc_basis/visual.json');
+  const base = style ? JSON.parse(style.data.toString('utf8')) : { $schema: schema, visual: { visualType: 'cardVisual' } };
+  const visual = {
+    ...base,
+    name: 'api_azure_source_note',
+    position: { x: 1040, y: 646, z: 9000, width: 226, height: 68, tabOrder: 9000 },
+    visual: {
+      ...base.visual,
+      query: { queryState: { Data: { projections: [{
+        field: { Measure: { Expression: { SourceRef: { Entity: AZURE_NOTE_TABLE } }, Property: AZURE_NOTE_MEASURE } },
+        queryRef: `${AZURE_NOTE_TABLE}.${AZURE_NOTE_MEASURE}`, nativeQueryRef: AZURE_NOTE_MEASURE, displayName: 'Source',
+      }] } } },
+    },
+  };
+  return { path: AZURE_NOTE_PATH, data: Buffer.from(JSON.stringify(visual), 'utf8') };
+}
 
 /**
  * The full template report plus the API pages, which expose only explicitly selected sources,
@@ -85,7 +112,10 @@ export function withApiSourcePage(parts, options = {}) {
       { page: API_DETAIL_PAGE, height: detailHeight }));
     detailY += detailHeight + 20;
   }
-  const isApiPart = (/** @type {string} */ path) => path.startsWith(`${root}/`) || path.startsWith(`${detailRoot}/`);
+  const isApiPart = (/** @type {string} */ path) => path.startsWith(`${root}/`) || path.startsWith(`${detailRoot}/`)
+    || path === AZURE_NOTE_PATH;
+  const azureNote = parts.some((p) => p.path === 'definition/pages/azure-capacity-health/page.json') ? [azureNoteCard(parts, schema)] : [];
+  const sourceY = options.studioSnapshot ? 990 : 780;
   /** @type {string[]} */
   const pageOrder = pages.pageOrder.filter((/** @type {string} */ name) => name !== API_PAGE && name !== API_DETAIL_PAGE);
   const before = pageOrder.indexOf(API_PAGES_BEFORE);
@@ -93,14 +123,18 @@ export function withApiSourcePage(parts, options = {}) {
   return [
     ...parts.filter((p) => p.path !== 'definition/pages/pages.json' && !isApiPart(p.path)),
     encode('definition/pages/pages.json', { ...pages, pageOrder, activePageName: pageOrder[0] }),
-    encode(`${root}/page.json`, { ...page, name: API_PAGE, displayName: 'API source data', width: 1280, height: options.studioSnapshot ? 1100 : 880 }),
+    encode(`${root}/page.json`, { ...page, name: API_PAGE, displayName: 'API source data', width: 1280, height: sourceY + 310 }),
     text('api_heading', 12, 'API source data | app-registration core', 28),
     text('api_contract', 74, 'Daily service usage, monthly funding and current balances are separate, overlapping Graph API views in credits, not currency. Never add them together. Empty tables mean no data was loaded, not zero usage.'),
     table('api_services', 150, 'Graph: completed daily service usage (beta)', 'Copilot Credit Service', ['Date', 'ServiceId', 'ConsumedQuantity', 'Unit']),
     table('api_funding', 360, 'Graph: monthly funding, not additional usage (beta)', 'Copilot Credit Funding', ['Month', 'FundingClass', 'ConsumedQuantity', 'Unit', 'LatestSourceDateTime']),
     table('api_balance', 570, 'Graph: current tenant balance, not a daily total (beta)', 'Copilot Credit Balance', ['AsOfUTC', 'BillingMethod', 'PurchasedQuantity', 'ConsumedQuantity', 'RemainingQuantity', 'Unit']),
     ...(options.studioSnapshot ? [table('api_studio_snapshot', 780, 'Optional delegated Power Platform: tenant entitlement snapshot, not daily or resource usage', STUDIO_SNAPSHOT_TABLE, STUDIO_SNAPSHOT_COLUMNS.map((c) => c.name))] : []),
-    text('api_coverage', options.studioSnapshot ? 990 : 780, 'Graph credit APIs do not supply task categories, task outcomes or spending-policy limits. Delegated Studio detail is a separate opt-in, not required for this dashboard. Azure costs require separately authorised billing-scope access.'),
+    table('api_policies', sourceY, 'Graph: spending policies, monthly limits in credits; a blank limit is unlimited (beta)', 'SpendingPolicy',
+      ['SpendingPolicyId', 'Policy Name', 'PlanLimit', 'UserLimit', 'IncludedServices'],
+      { labels: { SpendingPolicyId: 'Policy ID', PlanLimit: 'Policy limit', UserLimit: 'Per-user limit', IncludedServices: 'Services' } }),
+    text('api_coverage', sourceY + 210, 'Graph credit APIs do not supply task categories or task outcomes. Spending-policy limits come from the Graph policy snapshot and need CopilotCostManagement.Read.All or CopilotCostManagement-Policy.Read.All. Delegated Studio detail is a separate opt-in, not required for this dashboard. Azure costs require separately authorised billing-scope access.'),
+    ...azureNote,
     ...(detailCount ? [
       encode(`${detailRoot}/page.json`, { ...page, name: API_DETAIL_PAGE, displayName: 'API resources and billed costs', width: 1280, height: detailY + 110 }),
       text('api_detail_heading', 12, 'API resources and billed costs', 28, API_DETAIL_PAGE, 860),

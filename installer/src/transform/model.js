@@ -4,7 +4,9 @@
  * Fabric: the template's own model, with its parameters filled in.
  */
 import { readFileSync } from 'node:fs';
+import { explainApiEmptyStates } from './api-empty-states.js';
 import { addCopilotPaygSpend, fixStudioPaygAttribution } from './payg.js';
+import { useApiSpendingPolicies } from './spending-policy.js';
 import { addStudioSnapshot } from './studio-snapshot.js';
 import { useStudioReportDaily } from './studio-daily.js';
 import { readZipEntry } from './zip.js';
@@ -138,6 +140,7 @@ export function mParameter(model, name) {
  * @property {string} database  The Lakehouse name.
  * @property {Record<string, number>} [prices]  Number parameters to set, by name (see prices.js). The rest keep the template's values.
  * @property {boolean} [studioReports]  Use dated API report detail, not the latest monthly export snapshot.
+ * @property {import('./api-empty-states.js').ApiSources} [apiOnly]  An API-only install, with the optional API sources it reads: empty pages say why.
  */
 
 /**
@@ -155,7 +158,9 @@ export function buildModel(template, settings) {
   addCopilotPaygSpend(model);
   fixStudioPaygAttribution(model);
   addStudioSnapshot(model);
+  useApiSpendingPolicies(model);
   if (settings.studioReports) useStudioReportDaily(model);
+  if (settings.apiOnly) explainApiEmptyStates(model, settings.apiOnly);
   return { compatibilityLevel: template.compatibilityLevel, model };
 }
 

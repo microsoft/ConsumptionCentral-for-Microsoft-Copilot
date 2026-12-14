@@ -6,7 +6,7 @@ import { emptyConfig } from '../src/config.js';
 import { applyPowerBiChoice, blockedSettings, planReview, POWER_BI_SETTINGS, powerBiChoice, reserveNames } from '../src/steps/plan.js';
 import { deployReport, ensureReports, reportsOn, reportsWanted, reportUrl } from '../src/steps/report.js';
 import { PBIR_SCHEMA, pbir, readTemplateReport, reportDefinition, reportSignature } from '../src/transform/report.js';
-import { API_DETAIL_PAGE, API_PAGE, withApiSourcePage } from '../src/transform/api-report.js';
+import { API_DETAIL_PAGE, API_PAGE, AZURE_NOTE_PATH, withApiSourcePage } from '../src/transform/api-report.js';
 import { buildModel, loadTemplateModel } from '../src/transform/model.js';
 import { readZipEntries, readZipEntry } from '../src/transform/zip.js';
 import { fakeCtx, fakeFabric, fakeUi, httpError, realSources } from './fakes.js';
@@ -153,6 +153,27 @@ test('API resource and Azure billing detail is enabled only for configured APIs 
   assert.ok(!graphOnly.some((p) => p.path.startsWith(`definition/pages/${API_DETAIL_PAGE}/`)));
   assert.deepEqual(pagesMetadata(graphOnly).pageOrder, withApiPages(templateOrder, [API_PAGE]));
   assert.deepEqual(graphOnly, withApiSourcePage(original), 'dropping the opt-ins removes only their page');
+});
+
+test('the API report binds an Azure empty-state note and the spending policy table to fields the API-only model has', () => {
+  const file = /** @type {string} */ (realSources().modelFile);
+  const parts = withApiSourcePage(readTemplateReport(readFileSync(file)));
+  const model = buildModel(loadTemplateModel(file), { server: 'test.datawarehouse.fabric.microsoft.com', database: 'Test', apiOnly: {} }).model;
+  const note = JSON.parse(/** @type {any} */ (parts.find((p) => p.path === AZURE_NOTE_PATH)).data.toString());
+  const { Measure: m } = note.visual.query.queryState.Data.projections[0].field;
+  assert.ok(model.tables.find((t) => t.name === m.Expression.SourceRef.Entity)?.measures.some((x) => x.name === m.Property));
+  assert.equal(note.visual.visualType, 'cardVisual');
+  const page = 'definition/pages/azure-capacity-health/visuals/';
+  for (const p of parts.filter((p) => p.path.startsWith(page) && p.path !== AZURE_NOTE_PATH && p.path.endsWith('/visual.json'))) {
+    const { x, y, width, height } = JSON.parse(p.data.toString()).position;
+    const n = note.position;
+    assert.ok(x + width <= n.x || n.x + n.width <= x || y + height <= n.y || n.y + n.height <= y, `the note overlaps ${p.path}`);
+  }
+  const policies = JSON.parse(/** @type {any} */ (parts.find((p) => p.path.endsWith(`/${API_PAGE}/visuals/api_policies/visual.json`))).data.toString());
+  assert.deepEqual(policies.visual.query.queryState.Values.projections.map((/** @type {any} */ p) => p.field.Column.Expression.SourceRef.Entity),
+    Array(5).fill('SpendingPolicy'));
+  const coverage = parts.find((p) => p.path.endsWith('/api_coverage/visual.json'))?.data.toString() ?? '';
+  assert.doesNotMatch(coverage, /spending-policy limits\./, 'Graph now supplies the policy limits');
 });
 
 test("a template's report leaves out Desktop's copy of the AppSource visuals and everything else outside its definition", () => {

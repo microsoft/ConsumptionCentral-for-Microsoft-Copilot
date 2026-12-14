@@ -39,7 +39,12 @@ CSV uploads. The Graph collector needs the application permission
 `CopilotCostManagement.Read.All` with admin consent. It loads separate daily service, per-user
 service, monthly funding and tenant balance views; these overlap and must not be added together.
 Completed Graph Cowork and Work IQ weeks populate the existing Cowork consumption/cost views.
-Graph does **not** provide task categories, task outcomes, session duration or spending-policy limits.
+Graph does **not** provide task categories, task outcomes or session duration. Spending policies
+and their monthly limits come from Graph's spending policy API (covered by the same permission) and
+fill the Cowork limit cards. Where a source isn't part of this profile, its pages say why instead of
+showing blank figures: Cowork tasks need the Viva task export, per-user Studio figures need the
+Power Platform admin center user export, and the Azure and GitHub pages name the `--data` option
+that adds them.
 
 Like any new Fabric install, this profile keeps the client secret in the notebooks by default,
 so it needs no Azure subscription or Key Vault: the installer warns that anyone with a role in

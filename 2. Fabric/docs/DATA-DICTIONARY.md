@@ -575,6 +575,30 @@ Sunday–Saturday week.
 
 Per-user detail is not reconciled to the service totals.
 
+### `copilot_cost_policy`
+
+**One row per spending policy**, replaced whole each run. Read from Graph
+`/copilot/costManagement/spendingPolicies` and each policy's `serviceSettings`; the columns match
+DataHub's `copilot_cost_policy`. When Graph refuses the reads (HTTP 403 or 404) the table keeps its
+rows. The installer's model reads it into **SpendingPolicy** (and `VivaPolicyLookup`) after
+`viva_spending_policy`: where both list a policy, Viva's row wins.
+
+| Column | Type | Notes |
+|---|---|---|
+| `spending_policy_id` | string | **Join key** to the model's `SpendingPolicyId` |
+| `name` | string | Display name |
+| `plan_limit` | double | Monthly policy limit in credits; null when unlimited |
+| `user_limit` | double | Monthly per-user limit in credits; null when unlimited |
+| `included_services` | string | Enabled services, `;`-separated (`Cowork`, `WorkIQ`, else the service ID) |
+| `audience_type` | string | `allUsers` or `selectedGroups` |
+| `status` | string | `enabled`, `disabled`, `provisioning` or `provisioningFailed` |
+| `billing_methods` | string | e.g. `prepaidCredits,payAsYouGo` |
+| `cowork_enabled` | boolean | The `cowork` service setting is `enabled` |
+| `workiq_enabled` | boolean | The `workIQ` service setting is `enabled` |
+| `member_count` | long | Always null here: policy membership isn't read |
+| `snapshot_at` | timestamp | UTC run time |
+| `_loaded_at` | timestamp | UTC run time |
+
 ---
 
 ## How they relate
@@ -586,7 +610,7 @@ org_attributes ──────┬── user_principal_name ──── viva
                      │                                   └── username ── github_ai_usage
                      └── user_principal_name ──── studio_user.user_email
 
-viva_credits_weekly ── spending_policy_id ─────── viva_spending_policy
+viva_credits_weekly ── spending_policy_id ─────── viva_spending_policy, then copilot_cost_policy
 viva_credits_weekly ── entra_id ───────────────── copilot_cost_user_service_daily.UserId
 
 studio_tenant_daily ── environment_id ─────────── studio_agent.environment_id

@@ -69,6 +69,15 @@ export async function waitForSqlEndpoint(ctx) {
  */
 export const modelSignature = (server, database) => `${server.toLowerCase()};${database}`;
 
+/**
+ * An API-only install's model says why a page is empty, naming the optional sources it reads.
+ * @param {import('../config.js').InstallConfig} config
+ * @returns {{ apiOnly?: import('../transform/api-empty-states.js').ApiSources }}
+ */
+export const apiOnlySettings = (config) => (config.apiOnly
+  ? { apiOnly: { github: config.dataSources?.github === 'api', azure: config.dataSources?.azureAi === 'api' } }
+  : {});
+
 /** @param {unknown} definition */
 export const definitionHash = (definition) => createHash('sha256').update(JSON.stringify(definition)).digest('hex').slice(0, 16);
 
@@ -256,7 +265,7 @@ export async function ensureSemanticModel(ctx, opts = {}) {
   const { server, database } = await waitForSqlEndpoint(ctx);
   await deployModel(ctx, sm, {
     signature: modelSignature(server, database),
-    definition: () => semanticModelDefinition(buildModel(loadTemplateModel(sources.modelFile), { server, database, prices: priceParameters(config.prices), studioReports: config.dataSources?.studioCredits === 'reports' }), PBISM),
+    definition: () => semanticModelDefinition(buildModel(loadTemplateModel(sources.modelFile), { server, database, prices: priceParameters(config.prices), studioReports: config.dataSources?.studioCredits === 'reports', ...apiOnlySettings(config) }), PBISM),
     force: opts.force,
   });
   Object.assign(sm, { server, database });
