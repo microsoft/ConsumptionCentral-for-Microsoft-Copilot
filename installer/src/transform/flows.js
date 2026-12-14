@@ -548,7 +548,10 @@ export function studioFlowDefinition(t, schedule) {
   const resources = `coalesce(${page}?['value']?[0]?['resources'], ${page}?['value'], json('[]'))`;
   const userPage = "body('Get_user_credits')";
   const users = `coalesce(${userPage}?['value']?[0]?['users'], ${userPage}?['value'], json('[]'))`;
-  const alloc = "body('Get_allocations')";
+  // The allocations route returns a bare array; selecting ['value'] on an array fails the whole
+  // expression, so the body is wrapped as text first and either shape reads as one list.
+  const allocText = "string(coalesce(body('Get_allocations'), ''))";
+  const allocations = `coalesce(json(if(startsWith(trim(${allocText}), '['), concat('{"value":', ${allocText}, '}'), if(empty(trim(${allocText})), '{}', ${allocText})))?['value'], json('[]'))`;
   const tenant = "body('Get_entitlement')?['entitlement']";
   const envs = "body('Get_environments')";
   const env = "items('For_each_environment')";
@@ -690,11 +693,17 @@ export function studioFlowDefinition(t, schedule) {
         actions: saveFile(t, 'Save_agent_credits', dropDir, `StudioApiAgentDaily_${stamp}.csv`, "@body('Agent_CSV')", {}),
         else: { actions: {} },
       },
-      // Once the history is saved, later runs read ten days.
+      // Once the history is saved, later runs read ten days. A refused read (every day failing) is
+      // not a finished backfill, so the next run tries the full history again.
       Mark_backfill_done: {
         type: 'If',
         runAfter: { Any_agent_credits: ['Succeeded'] },
-        expression: { greater: ["@variables('Days')", STUDIO_FLOW_DAYS] },
+        expression: {
+          and: [
+            { greater: ["@variables('Days')", STUDIO_FLOW_DAYS] },
+            { equals: ["@actions('For_each_day')?['status']", 'Succeeded'] },
+          ],
+        },
         actions: { Save_backfill_marker: { ...touchFile(t, marker), runAfter: {} } },
         else: { actions: {} },
       },
@@ -804,7 +813,7 @@ export function studioFlowDefinition(t, schedule) {
       For_each_environment: {
         type: 'Foreach',
         runAfter: { Entitlement_rows: ['Succeeded'] },
-        foreach: `@coalesce(${alloc}?['value'], ${alloc}, json('[]'))`,
+        foreach: `@${allocations}`,
         runtimeConfiguration: { concurrency: { repetitions: 1 } },
         actions: {
           Studio_allocation: {
