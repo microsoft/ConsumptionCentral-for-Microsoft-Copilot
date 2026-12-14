@@ -317,7 +317,7 @@ export async function install(ctx, opts) {
   if (!reloads.ok) notFinished(ctx, 'install');
   if (withApp) {
     step('Model-backed app');
-    if (!reloads.ok || !ok || !stepsOk || !opts.wait || (await runDataCheck(ctx)) !== true) {
+    if (!reloads.ok || !ok || !stepsOk || !opts.wait || !(await runDataCheck(ctx))) {
       ui.fail('The API-only app is not ready: wait for a successful source load and model refresh, then run deploy-app. Missing or unqueryable facts are not zero usage.');
       stepsOk = false;
     } else {
@@ -478,7 +478,7 @@ export async function finishUpdate(ctx, opts = {}) {
     return true;
   }
   if (config.apiOnly && config.semanticModel.enabled) {
-    if (!wait || (await runDataCheck(ctx)) !== true) {
+    if (!wait || !(await runDataCheck(ctx))) {
       ui.fail('The API-only update is incomplete: confirm source data and the refreshed model before deploying its app.');
       return false;
     }
@@ -562,7 +562,8 @@ export async function runCommand(ctx, command, opts) {
     case 'install':
       return install(ctx, opts);
     case 'deploy-app':
-      if (ctx.config.apiOnly && (await runDataCheck(ctx)) !== true) return false;
+      // runDataCheck returns its summary when the check passes, never true.
+      if (ctx.config.apiOnly && !(await runDataCheck(ctx))) return false;
       return ensureFabricApp(ctx);
     case 'update':
       return (await update(ctx, opts)) !== false;
